@@ -8,7 +8,7 @@
 
 import PackageDescription
 
-let version = "0.24.0"
+let version = "0.24.1"
 
 let package = Package(
     name: "AppKitPlus",
@@ -25,12 +25,12 @@ let package = Package(
         .binaryTarget(
             name: "AppKitPlus",
             url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release/releases/download/\(version)/AppKitPlus.xcframework.zip",
-            checksum: "a7f18f88bae98ae29e34f8f307004d7ff9cb25fa002579702a8fc943883d7b6b"
+            checksum: "b8f01b239ad5e820de481bfc447ea0956cb0874b3cdc1835341780621996a871"
         ),
         .binaryTarget(
             name: "UIKitPlus",
             url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release/releases/download/\(version)/UIKitPlus.xcframework.zip",
-            checksum: "9cf9242ca3b63371774613bb1f671c70a00e445ec4605f5be75954d18edb6428"
+            checksum: "ee74b4c873bffa58f04c01722ee7ec6f0eb85d1b3b5ac56b5cc0e4f5f33644b7"
         ),
     ]
 )
