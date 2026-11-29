@@ -163,6 +163,16 @@ cardView.shadowProperties.radius = 8
 cardView.shadowProperties.offset = CGSize(width: 0, height: -2)
 dividerView.borderPositions = [.bottom]               // some edges only
 
+// A shape instead of a corner radius: resolved in the bounds again after every resize (0.25.0+).
+tagView.shape = .capsule                              // stays a capsule at any height
+tagView.backgroundColor = .controlAccentColor.withAlphaComponent(0.2)
+tagView.borderColor = .controlAccentColor
+tagView.borderWidth = 1
+headerCard.shape = .rect(cornerRadius: 12, maskedCorners: [.topLeft, .topRight])   // corners on screen
+avatarView.shape = .circle                            // a circle in a wide view is cut with a mask
+ratingControl.shape = .capsule                        // its focus ring is the capsule too
+ratingControl.clipsHitTestingToShape = true           // clicks outside the capsule fall through
+
 final class DetailViewController: NSLayerBackedViewController {
     override class var viewClass: any NSLayerBackedViewProtocol.Type { CardView.self }
     override func viewDidFirstLayout() { super.viewDidFirstLayout(); selectInitialRow() }

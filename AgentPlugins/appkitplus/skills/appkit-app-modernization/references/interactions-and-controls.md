@@ -1,6 +1,6 @@
 # Interactions and Controls
 
-Drag and drop, pasteboard values, scroll paging and snapping, deferred menu items, closure actions,
+Drag and drop, pasteboard values, scroll paging and snapping, deferred menu items, tab bars, closure actions,
 button configurations, and a few smaller replacements.
 
 ## Drag and drop — `NSDragInteraction`, `NSDropInteraction`, `NSSpringLoadedInteraction`
@@ -1166,6 +1166,169 @@ the field; move each menu button's menu, or each plain button's target and actio
 `NSFilterControlBarItem`, and buttons that shared one piece of glass into an `NSFilterControlBarItemGroup`.
 A pull-down `NSPopUpButton`'s menu already starts with its face; a menu popped up by hand needs one put in
 front.
+
+## Tab bars — `NSTabBar` (0.25.0+)
+
+The bar macOS shows under the title bar of tabbed windows, as a view you place anywhere — above an
+editor, in a sidebar, in a title bar accessory. Tabs share the bar's width and, when there are too
+many, keep a minimum width and fold into piles at both ends, the selected tab staying in view; a close
+button shows on the tab under the pointer, and after one close the remaining tabs keep their widths
+until the pointer leaves, so the next close button lands under it. Tabs can be dragged to reorder and
+to pin, pinned tabs show only their icon, a "+" button asks for a new tab, a tab can carry accessory
+views at its end, and content dropped on a tab or on the bar is handed to the delegate. It draws the
+Liquid Glass design on macOS 26 and later and the earlier design on macOS 14 and 15 and in apps that
+keep the earlier look, and is 28 points tall.
+
+**Replaces**: a row of buttons or a custom view drawn as tabs, with close buttons, hover tracking and
+drag reordering written by hand; an `NSSegmentedControl` standing in for closable tabs; an `NSTabView`
+kept only for its tab strip; UIFoundation's `TabBar` with its `TabBar.DataSource` and
+`TabBar.Delegate`; tab bar packages such as KPCTabsControl.
+
+```bash
+rg -n -e 'TabBar\b' -e 'TabBar\.(DataSource|Delegate)' -e 'TabButton' -e 'KPCTabsControl' -e 'NSSegmentedControl' -e 'tabViewType'
+```
+
+```swift
+let tabBar = NSTabBar()                       // 28 points tall; give it the width it may use
+tabBar.delegate = self
+tabBar.showsNewTabButton = true
+tabBar.items = documents.map { document in
+    let item = NSTabBarItem(title: document.displayName, image: document.icon)
+    item.representedObject = document
+    return item
+}
+tabBar.selectedItem = tabBar.items.first
+
+func tabBar(_ tabBar: NSTabBar, didSelect item: NSTabBarItem) {
+    show(item.representedObject as! Document)
+}
+
+func tabBar(_ tabBar: NSTabBar, shouldClose item: NSTabBarItem) -> Bool {
+    let document = item.representedObject as! Document
+    guard document.hasUnsavedChanges else { return true }
+    confirmClosing(document) {                                // close it later yourself
+        tabBar.removeItem(item, animated: true)               // selects nothing in its place
+        tabBar.selectedItem = tabBar.items.last
+    }
+    return false
+}
+
+func tabBarDidRequestNewTab(_ tabBar: NSTabBar) {
+    let item = NSTabBarItem(title: "Untitled", image: nil)
+    tabBar.insertItem(item, at: tabBar.items.count, animated: true)
+    tabBar.selectedItem = item
+}
+```
+
+```objc
+NSTabBar *tabBar = [[NSTabBar alloc] initWithFrame:NSZeroRect];
+tabBar.delegate = self;
+tabBar.showsNewTabButton = YES;
+NSTabBarItem *item = [[NSTabBarItem alloc] initWithTitle:@"README.md" image:documentIcon];
+[tabBar insertItem:item atIndex:tabBar.items.count animated:YES];
+tabBar.selectedItem = item;
+```
+
+The bar selects and closes tabs by itself: a click selects, the close button or a middle click closes
+and then selects the tab after it — the one before it when it was the last — and the delegate is asked
+first (`tabBar(_:shouldSelect:)`, `tabBar(_:canClose:)`, `tabBar(_:shouldClose:)`,
+`tabBar(_:itemToSelectAfterClosing:)`) and told after (`tabBar(_:didSelect:)`, `tabBar(_:didClose:)`,
+`tabBar(_:didMove:from:to:)`). Changes you make in code — `items`, `setItems(_:animated:)`,
+`insertItem(_:at:animated:)`, `removeItem(_:animated:)`, `moveItem(_:to:animated:)`, `selectedItem` —
+never call the delegate, so the model can drive the bar without guarding against callbacks. Changing a
+property of an item updates its tab at once. Set `isPinned` on an item to pin it, and allow pinning by
+dragging with `tabBar(_:canPin:)`; `placeholderTitle` fills the space after the tabs when every tab is
+pinned. A context menu comes from `tabBar(_:menuFor:event:)`, with `nil` for empty space. To take
+drops, call `registerForDraggedTypes(_:)` on the bar and implement `tabBar(_:validateDrop:on:)` and
+`tabBar(_:acceptDrop:on:)`, where `on:` is the tab under the pointer or `nil` for a new tab;
+`isSpringLoaded` selects a tab a drag rests on. In a nib, set the view's class to `NSPLTabBar`.
+Objective-C: `-[NSTabBarDelegate tabBar:didSelectItem:]`, `-tabBar:shouldCloseItem:`,
+`-tabBarDidRequestNewTab:`, `-insertItem:atIndex:animated:`.
+
+**Adopting**: delete the hand-drawn tab views, their hover and close-button tracking, the drag
+reordering and the width arithmetic; keep one `NSTabBarItem` per open document, with the document as
+its `representedObject`, and move the code that ran on selection and closing into the delegate. Coming
+from UIFoundation's `TabBar`, a data source reload becomes `setItems(_:animated:)` with the same item
+objects kept for the tabs that stay.
+
+## Tab bar controllers — `NSTabBarController` (0.25.0+)
+
+A container view controller with an `NSTabBar` along its top and, below it, the view controller of the
+selected tab — UIKit's tab-based `UITabBarController` design. Each `NSTab` names itself with an
+identifier and makes its view controller the first time it is shown, so a window with many tabs makes
+only the controllers the user looks at; the controller keeps them as children while their tabs are in
+it, and closing, reordering, pinning and the "+" button keep the tabs in step without any code. With
+`NSTabGroup` objects as its tabs, the bar shows one group at a time, Safari-style: selecting a group,
+or a tab of another group, replaces the whole bar, and each group remembers its selected tab.
+
+**Replaces**: an `NSTabViewController` used for documents rather than settings panes; a container
+that adds and removes child view controllers by hand as an `NSTabBar` or a segmented control changes;
+code that creates every document's view controller when the window opens; UIKit's
+`UITabBarController(tabs:)` with `UITab` and `UITabGroup`.
+
+```bash
+rg -n -e 'NSTabViewController' -e 'addChild\(' -e 'tabBar\(_:didSelect' -e 'UITabBarController' -e 'UITab\b' -e 'UITabGroup'
+```
+
+```swift
+let tabBarController = NSTabBarController(tabs: documents.map { document in
+    NSTab(title: document.displayName, image: document.icon, identifier: document.fileURL.absoluteString) { _ in
+        EditorViewController(document: document)          // made when the tab is first shown
+    }
+})
+tabBarController.delegate = self
+tabBarController.tabBar.showsNewTabButton = true
+window.contentViewController = tabBarController
+
+func tabBarController(_ tabBarController: NSTabBarController, newTabIn group: NSTabGroup?) -> NSTab? {
+    let document = Document.untitled()
+    return NSTab(title: document.displayName, image: nil, identifier: document.identifier) { _ in
+        EditorViewController(document: document)          // added at the end of the bar and selected
+    }
+}
+
+func tabBarController(_ tabBarController: NSTabBarController, didSelectTab selectedTab: NSTab, previousTab: NSTab?) {
+    window.title = selectedTab.title
+}
+
+// Groups: the bar shows the tabs of the current group; switch groups from your own UI.
+tabBarController.tabs = [
+    NSTabGroup(title: "Work", image: nil, identifier: "work", children: workTabs),
+    NSTabGroup(title: "Home", image: nil, identifier: "home", children: homeTabs),
+]
+tabBarController.selectedTab = tabBarController.tab(forIdentifier: "home")
+```
+
+```objc
+NSTab *tab = [[NSTab alloc] initWithTitle:@"README.md" image:documentIcon identifier:@"readme"
+                   viewControllerProvider:^NSViewController *(NSTab *tab) {
+    return [[EditorViewController alloc] initWithDocument:document];
+}];
+NSTabBarController *tabBarController = [[NSTabBarController alloc] initWithTabs:@[tab]];
+tabBarController.delegate = self;
+```
+
+Set `tabs` (or a group's `children`) to add and remove tabs: tabs are matched by identity, and when the
+selected tab leaves, the tab with its identifier is selected, otherwise the first. Change a tab's
+`title`, `image`, `isPinned`, `toolTip` or `accessoryViews` and its tab in the bar follows; configure
+the bar's behaviour on `tabBar` (`showsNewTabButton`, `placeholderTitle`, `allowsReordering`,
+`registerForDraggedTypes(_:)`), but leave its items, selection and delegate to the controller —
+changing them raises. `tabBarController(_:didSelectTab:previousTab:)` is called for every change of
+the selection, in code or by the user; `tabBarController(_:shouldSelectTab:)` only for the user. The
+delegate decides closing (`tabBarController(_:canCloseTab:)`, `tabBarController(_:shouldCloseTab:)` —
+return `false` to ask about unsaved changes and remove the tab from `tabs` later — and
+`tabBarController(_:didCloseTab:)`), pinning by dragging (`tabBarController(_:canPinTab:)`), the
+context menu and drops. `setTabBarHidden(_:animated:)` hides the bar; `selectNextTab(_:)` and
+`selectPreviousTab(_:)` answer the Window menu's Show Next / Previous Tab. Inside a tab's view
+controller, `tab` and `tabBarController` lead back to the tab and the controller — every view
+controller has these two properties, so a subclass cannot declare stored properties of those names.
+Objective-C: `-[NSTabBarControllerDelegate tabBarController:didSelectTab:previousTab:]`,
+`-tabBarController:newTabInGroup:`, `-setTabs:animated:`.
+
+**Adopting**: turn each open document into an `NSTab` whose provider makes its view controller, drop
+the code that added, removed and swapped child view controllers and that mapped bar items back to
+documents, and move what ran on selection and closing into the delegate. A window that already uses
+window tabs keeps them: the next and previous tab actions go to the window while it has window tabs.
 
 ## Playback scrubbers — `NSPlaybackSlider` (0.18.0+)
 

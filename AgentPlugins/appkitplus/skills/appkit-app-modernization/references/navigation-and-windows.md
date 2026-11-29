@@ -1,7 +1,7 @@
 # Navigation and Windows
 
-A navigation stack with bars, view-controller transitions, a drawer that replaces `NSDrawer`, open and
-save panel configurations, and the document launch window.
+A navigation stack with bars, view-controller transitions, a drawer that replaces `NSDrawer`, alerts
+built from actions, open and save panel configurations, and the document launch window.
 
 ## Navigation stack — `NSNavigationController`
 
@@ -316,6 +316,61 @@ too. Objective-C: `+defaultConfiguration`, `+inspectorConfiguration` and the oth
 
 **Adopting**: rename per the table, keep the drawer in a stored property, and move drawers defined
 in a nib into code.
+
+## Alerts — `NSAlertAction` and `present(for:)` (0.25.0+)
+
+Each alert button as an action with a title, a style and a handler, as `UIAlertAction` gives a
+`UIAlertController`; and an `async` presentation that returns the action the user chose.
+
+**Replaces**: buttons added with `addButton(withTitle:)` and a `switch` over the return code that has
+to stay in step with the order they were added in; `keyEquivalent` set on alert buttons by hand;
+`runModal()` called from a `Task` or other async code, or where work on the main queue must go on while
+the alert is up.
+
+```bash
+rg -n -e 'addButton\(withTitle:' -e 'addButtonWithTitle:' -e 'alertFirstButtonReturn' -e 'NSAlertFirstButtonReturn' -e '\.runModal\(\)' -e 'beginSheetModal\(for:'
+```
+
+| Button | Style |
+|---|---|
+| the action the alert asks about — Save, Replace, Continue | `.default`; the first button added is the default button, answering Return, unless it is a cancel or destructive action's |
+| the button that closes the alert and does nothing | `.cancel` — answers Escape whatever its title, and goes where macOS puts Cancel |
+| an action that deletes data or cannot be undone | `.destructive` — marked as destructive, never answers Return |
+
+```swift
+// Before
+let alert = NSAlert()
+alert.messageText = "Delete “\(document.name)”?"
+alert.addButton(withTitle: "Delete")
+alert.addButton(withTitle: "Cancel")
+alert.buttons[0].hasDestructiveAction = true
+alert.buttons[0].keyEquivalent = ""
+if alert.runModal() == .alertFirstButtonReturn { library.delete(document) }
+
+// After, in async code
+let alert = NSAlert()
+alert.messageText = "Delete “\(document.name)”?"
+alert.addAction(NSAlertAction(title: "Delete", style: .destructive) { _ in library.delete(document) })
+alert.addAction(NSAlertAction(title: "Cancel", style: .cancel, handler: nil))
+await alert.present()   // app-modal; present(for: window) shows it as a sheet
+```
+
+A handler runs after the alert has closed, when its button ended the alert — however the alert was
+shown: `present(for:)`, `runModal()` or `beginSheetModal(for:)`. An alert ended in code runs none,
+unless the code ending it is an action button's return code, which counts as choosing that action.
+`present(for:)` shows a sheet on the window you pass, or an app-modal alert without one, and returns the
+action chosen, or `nil`; an action needs no handler when the caller acts on what `present(for:)`
+returns. Unlike `runModal()`, an app-modal `present(for:)` leaves the main actor running while the
+alert is up. Cancelling the task that awaits it closes the alert and returns `nil`, running no handler.
+`preferredAction` gives Return, and the accent colour, to another action's button; a preferred cancel
+action answers Return instead of Escape, and a preferred destructive action leaves the alert with no
+default button. An alert has at most one cancel action. Setting `isEnabled` on an action enables or disables its button while the alert is
+on screen. Objective-C: `+[NSAlertAction actionWithTitle:style:handler:]`, `-[NSAlert addAction:]`,
+`preferredAction`, `-presentForWindow:completionHandler:`.
+
+**Adopting**: turn each `addButton(withTitle:)` and its `case` into an action, give the Cancel button
+`.cancel` and a destructive one `.destructive`, delete the key equivalents set by hand, and await
+`present(for:)` where the code awaited or ran the alert.
 
 ## Open and save panels — `NSOpenPanel.Configuration` (0.24.0+)
 

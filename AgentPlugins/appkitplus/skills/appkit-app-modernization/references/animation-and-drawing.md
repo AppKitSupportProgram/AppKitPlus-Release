@@ -210,6 +210,7 @@ rg -n -e 'extension NSBezierPath' -e 'func (addLine|addCurve|addQuadCurve|addArc
 
 ```swift
 let cardPath = NSBezierPath(roundedRect: bounds, cornerRadius: 12)          // continuous corners, as on iOS
+let tagPath = NSShape.capsule.resolve(in: bounds, isFlipped: isFlipped).path   // NSShape: corners named on screen (0.25.0+)
 let sheetPath = NSBezierPath(roundedRect: bounds, byRoundingCorners: [.topLeft, .topRight],
                              cornerRadii: NSSize(width: 12, height: 12))
 let arcPath = NSBezierPath(arcCenter: center, radius: 20, startAngle: 0, endAngle: .pi / 2, clockwise: true)
@@ -225,6 +226,8 @@ shapePath.fill(with: .multiply, alpha: 0.5)
 ```
 
 `NSRectCorner` names corners in the path's own coordinate space: `.topLeft` is `(minX, minY)`.
+`NSShape` (0.25.0+) reads the same values on screen instead, from the `isFlipped` it is resolved with —
+pass the view's own `isFlipped` and `.topLeft` is the top left you see.
 Objective-C reaches the same members through `compatibility` (AppKitPlus 0.6.0 and later; 0.5.0 had them
 directly on `NSBezierPath`):
 
