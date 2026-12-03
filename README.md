@@ -107,6 +107,50 @@ import UIKitPlus
 `UIKitPlus.framework` is a dynamic framework too; embed and sign it as described above. Swift Package
 Manager downloads both frameworks when it resolves this package, whichever product a target uses.
 
+## Linking AppKitPlus statically
+
+**AppKitPlusStatic** is the same framework as a static library, for a command-line tool, a plugin, or an
+app that ships a single executable. It is imported as `AppKitPlus`; only the product name changes:
+
+```swift
+.target(name: "YourTarget", dependencies: [
+    .product(name: "AppKitPlusStatic", package: "AppKitPlus-Release"),
+])
+```
+
+- Depend on `AppKitPlus` or `AppKitPlusStatic`, not both, and link AppKitPlus into only one binary of a
+  process.
+- A target that calls nothing of AppKitPlus but category methods also needs `-ObjC` in Other Linker Flags.
+- Your app's dSYM names AppKitPlus's functions in crash reports, without line numbers.
+- `NSObjectGridGraph` finds its SpriteKit resources in the `AppKitPlus.framework` Xcode embeds in your
+  app; a command-line tool has none, and its graph views stay empty.
+
+## SwiftUI content in cells
+
+**AppKitPlusSwiftUI** holds the part of AppKitPlus that needs SwiftUI — `NSHostingConfiguration`, and the
+bridge between trait collections and SwiftUI environments (`NSTraitBridgedEnvironmentKey`,
+`EnvironmentValues.hostTraitCollection`, `resolvedTraitCollection`) — so that AppKitPlus itself never
+links SwiftUI. Its product brings AppKitPlus along:
+
+```swift
+.target(name: "YourTarget", dependencies: [
+    .product(name: "AppKitPlusSwiftUI", package: "AppKitPlus-Release"),
+])
+```
+
+```swift
+import AppKitPlus
+import AppKitPlusSwiftUI
+import SwiftUI
+
+cell.contentConfiguration = NSHostingConfiguration { Text("Row") }
+```
+
+- With `AppKitPlusStatic`, depend on `AppKitPlusSwiftUIStatic` instead. Do not mix a dynamic product with a
+  static one.
+- Before this release `NSHostingConfiguration` was part of `AppKitPlus`; code that uses it now also imports
+  `AppKitPlusSwiftUI`.
+
 ## Releases
 
 | Version | macOS | Swift | Built with |
