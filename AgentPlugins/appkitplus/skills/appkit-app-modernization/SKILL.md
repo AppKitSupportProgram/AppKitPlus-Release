@@ -1,6 +1,6 @@
 ---
 name: appkit-app-modernization
-description: Use when writing, reviewing or migrating AppKit UI code in a project that depends on AppKitPlus (`import AppKitPlus`, AppKitPlus-Release) — use its API instead of hand-rolling, and inventory legacy code for migration. Covers NSOutlineViewDiffableDataSource, NSTableViewDiffableReorderableDataSource, NSBrowserDiffableDataSource, cell registrations, NSListContentConfiguration, NSBackgroundConfiguration, NSViewAccessory, NSAction/NSAlertAction, NSButton.Configuration, NSView.animate, NSViewPropertyAnimator, NSTraitCollection, NSLayerBackedView/NSShape, NSStructuredLayoutView, NSContentUnavailableConfiguration, NSTableViewController, NSHostingConfiguration, updateProperties, NSGraphicsImageRenderer, NSEffectView, NSNavigationController, drag/drop, NSCursorInteraction, NSFindInteraction, NSScrollBehavior, NSDeferredMenuItem, NSAccessoryMenuItem, NSPopUpPathControl, NSTabBar, NSOpenPanel.Configuration, NSFilterSearchField/TokenField/ControlBar, presentAsCustom, NSColorPickerPopUpButton, NSIcon.
+description: Use when writing, reviewing or migrating AppKit UI code in a project that depends on AppKitPlus (`import AppKitPlus`, AppKitPlus-Release) — use its API instead of hand-rolling, and inventory legacy code for migration. Covers NSOutlineViewDiffableDataSource, NSTableViewDiffableReorderableDataSource, NSBrowserDiffableDataSource, cell registrations, NSListContentConfiguration, NSBackgroundConfiguration, NSViewAccessory, NSAction/NSAlertAction, NSButton.Configuration, NSView.animate, NSTraitCollection, NSLayerBackedView/NSShape, NSStructuredLayoutView, NSContentUnavailableConfiguration, NSTableViewController, NSHostingConfiguration, updateProperties, bind(_:from:to:), NSGraphicsImageRenderer, NSEffectView, NSNavigationController, drag/drop, NSCursorInteraction, NSFindInteraction, NSScrollBehavior, NSDeferredMenuItem, NSAccessoryMenuItem, NSPopUpPathControl, NSTabBar, NSOpenPanel.Configuration, NSFilterSearchField/TokenField/ControlBar, presentAsCustom, NSColorPickerPopUpButton, NSIcon.
 ---
 
 # Modernising an AppKit App with AppKitPlus
@@ -29,8 +29,34 @@ The version is the `AppKitPlus-Release` pin in `Package.resolved`. New dependenc
 release, which is the release this skill describes:
 
 ```swift
-.package(url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release", from: "0.25.0")
+.package(url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release", from: "0.26.0")
 // target dependency: .product(name: "AppKitPlus", package: "AppKitPlus-Release")
+```
+
+**Linking it statically (0.26.0+).** `AppKitPlusStatic`, the package's second macOS product, is
+the same framework as a static library — for a command-line tool, a plugin, or an app that ships a
+single executable. It is still imported as `AppKitPlus`; only the product name changes:
+
+```swift
+// target dependency: .product(name: "AppKitPlusStatic", package: "AppKitPlus-Release")
+```
+
+Depend on one of the two products, and link AppKitPlus into only one binary of a process: a second
+copy registers the same classes again. A target that uses nothing of AppKitPlus but category methods
+(`NSView.animate`, …) references no symbol that brings the library in, so it also needs `-ObjC` in
+Other Linker Flags. Crash reports name AppKitPlus's functions from your app's own dSYM, without line
+numbers. A command-line tool has no Frameworks directory for the framework's resources, so
+`NSObjectGridGraph` stays empty there.
+
+**SwiftUI content is a product of its own (0.26.0+).** `NSHostingConfiguration` and the trait
+bridge into SwiftUI (`NSTraitBridgedEnvironmentKey`, `EnvironmentValues.hostTraitCollection`,
+`resolvedTraitCollection`) live in `AppKitPlusSwiftUI`, so that AppKitPlus itself never links SwiftUI.
+Its product brings AppKitPlus along; a file that uses them writes `import AppKitPlusSwiftUI` beside
+`import AppKitPlus`. With `AppKitPlusStatic`, depend on `AppKitPlusSwiftUIStatic` instead:
+
+```swift
+// target dependency: .product(name: "AppKitPlusSwiftUI", package: "AppKitPlus-Release")
+// or, linked statically: .product(name: "AppKitPlusSwiftUIStatic", package: "AppKitPlus-Release")
 ```
 
 **macOS 14.0 is the minimum (0.24.0+).** A target built for less cannot `import AppKitPlus`, and
@@ -122,17 +148,19 @@ rg -n -e 'NSOutlineViewDataSource|NSTableViewDataSource|NSBrowserDelegate|NSTree
 | `cell.textField?.stringValue = …`, `cell.imageView?.image = …`; cell subclasses laying out a title, subtitle and icon | `NSListContentConfiguration` through `contentConfiguration` | lists-and-cells |
 | `drawSelection(in:)` / `drawBackground(in:)` overrides; restyling in `isSelected` / `backgroundStyle` overrides; hover tracking areas in cells | `NSBackgroundConfiguration`; `configurationUpdateHandler` / `updateConfiguration(using:)` with the configuration state | lists-and-cells |
 | info buttons (and their popovers), checkmarks, count badges, pop-up chevrons, hover "…" buttons re-creating the row's context menu, status symbols and spinners, switches, steppers and small buttons, built into cells | `accessories` (`NSViewAccessory`: `.detail(popover:)`, `.actionMenu`, `.image`, `.progress`, `.badge`, `.switch`, `.stepper`, `.button`, `.slider` (0.20.0+), …) | lists-and-cells |
-| an `NSHostingView` embedded in a cell by hand | `NSHostingConfiguration` | lists-and-cells |
+| an `NSHostingView` embedded in a cell by hand | `NSHostingConfiguration` (`import AppKitPlusSwiftUI`, 0.26.0+) | lists-and-cells |
 | empty-state and loading overlays toggled with `isHidden` | `contentUnavailableConfiguration` on the view controller or on the view it covers (`NSContentUnavailableConfiguration`) | lists-and-cells |
 | list icons drawn by hand — a coloured rounded square with a letter, Xcode style; an image swapped for a white version in selected rows or faded in a background window; a menu image redrawn for the highlighted item | `NSIcon` (Xcode's code symbol, language and stack frame icons, or an `NSGeneratedIconSpecification` of your own) shown in `NSIconView`; `NSMenuItem.icon` (0.15.0+) | lists-and-cells |
 | `viewDidChangeEffectiveAppearance`; accessibility display, key/main window, screen and backing-scale notifications; walking up to the enclosing table for its style | `traitCollection` + `registerForTraitChanges` | [view-environment](references/view-environment.md) |
 | environment values pushed down the view tree by hand | a custom `NSTraitDefinition` + `traitOverrides` | view-environment |
 | `perform(_:with:afterDelay: 0)` coalescing, `withObservationTracking` loops, `didSet { updateUI() }` | `updateProperties()` + `setNeedsUpdateProperties()` | view-environment |
+| an action method that copies a control's value into the model, plus `didSet`, KVO or `observe {}` code copying the model back into the control with a flag against the echo; Cocoa bindings (`bind(_:to:withKeyPath:options:)`, Interface Builder bindings) to an `NSObjectController` or `@objc dynamic` properties | `bind(_:from:to:)` on the control with an `@Observable` model — `format:` or `conversion:` when the types differ; `NSControlValueBinding` for a key-value observed model (0.26.0+) | [interactions-and-controls](references/interactions-and-controls.md) |
 | `wantsLayer = true` boilerplate, first-layout / first-appear flags, per-container padding properties | `NSLayerBackedView`, `NSLayerBackedViewController`; `NSLayerBackedControl`, `NSLayerBackedTableCellView`, `NSLayerBackedCollectionViewItem` (0.9.0+); layout margins and the same hooks without the layer defaults through `NSPlusView` / `NSPlusViewController` (0.18.0+) | view-environment |
 | `layer?.cornerRadius` / `backgroundColor` / `borderWidth` / `borderColor` / `shadow…` written from outside the view, `.cgColor` taken from a dynamic colour | `cornerRadius`, `cornerCurve`, `backgroundColor`, `borderColor` / `borderWidth` / `borderPositions` / `borderLocation` / `borderInsets`, `shadowProperties` on `NSLayerBackedView` and its two siblings (0.24.0+); `clipsToBounds` for `masksToBounds` | view-environment |
 | a corner radius recomputed as `height / 2` on every resize; `layer.maskedCorners` or a `CAShapeLayer` mask written for a tag, pill, avatar or card; `drawFocusRingMask` / `focusRingMaskBounds` overridden to round a control's focus ring | `shape` — an `NSShape`: `.capsule`, `.circle`, `.rect(cornerRadius:cornerCurve:maskedCorners:)`, `.path`, or your own `NSShapeProvider` — on `NSLayerBackedView` and its two siblings, with `clipsHitTestingToShape`; `NSShape.resolve(in:isFlipped:)` for a path to draw (0.25.0+) | view-environment |
 | centre arithmetic, `layer?.setAffineTransform`, `addSubview(_:positioned:relativeTo:)` | `center`, `transform`, `contentMode`, `bringSubview(toFront:)`, `insertSubview(_:aboveSubview:)` | view-environment |
 | `NSVisualEffectView` / `NSGlassEffectView` behind `#available` branches | `NSEffectView` + `NSVisualEffect` / `NSGlassEffect` | view-environment |
+| a bridging header declaring `NSGlassEffectView`'s private `_variant` / `_subvariant` / `_interactionState`; `setValue(_:forKey: "_variant")` on a glass view, or an effect view's backing glass dug out to set it | `NSGlassEffect._variant`, `._subvariant` and the other glass settings through `import AppKitPlus.SPI` (0.26.0+) | view-environment |
 | a container that swaps its own backdrop view per style; a backdrop no stock effect covers | an `NSEffect` subclass + `NSEffectHandler` (`import AppKitPlus.NSEffectSubclass`), shown through `NSEffectView` | view-environment |
 | a sizing view plus a temporary width constraint to read `fittingSize` at a given width; KVC strings or bridging-header declarations reaching AppKit's private `NSView` members (`"ignoreHitTest"`) | `systemLayoutSizeFitting(_:withHorizontalFittingPriority:verticalFittingPriority:)`, `ignoreHitTest`, `mask`, … through `import AppKitPlus.SPI` (0.15.0+) | view-environment |
 | frames set by hand in `layout()` or `resizeSubviews(withOldSize:)`; a parent measuring its labels with `sizeThatFits` / `preferredMaxLayoutWidth` after every change to size itself; constraints rebuilt to fit a row's icon, wrapping title and badges | `NSStructuredLayoutView` with `NSStructuredLayoutTextField` / `NSStructuredLayoutImageView`, `@NSView.Invalidating(.structuredLayout)` (0.23.0+) | view-environment |
@@ -152,6 +180,7 @@ rg -n -e 'NSOutlineViewDataSource|NSTableViewDataSource|NSBrowserDelegate|NSTree
 | a custom push or pop that cannot follow a gesture; gesture code that sets page frames per event and animates the rest by hand | the delegate's animator plus `NSPercentDrivenInteractiveTransition` from `navigationController(_:interactionControllerFor:)`, optionally `interruptibleAnimator(using:)` (0.24.0+) | navigation-and-windows |
 | a page that grows out of the cell it was opened from: snapshot views animated between a grid item and a pushed page, a navigation delegate returning a hand-written zoom animator, trackpad code that shrinks the page back | `preferredTransition = .zoom { … }` on the pushed page (0.22.0+) | navigation-and-windows |
 | `NSDrawer` | `NSModernDrawer` | navigation-and-windows |
+| a borderless `NSWindow` or `NSPanel` built by hand to flash "Copied" or "Build Succeeded" and fade it out on a timer; an `NSVisualEffectView` HUD square or a toast view laid over the content; UIFoundation's `SystemHUD` | `NSBezelAlertPanel` (0.26.0+) | navigation-and-windows |
 | `po [[NSApp keyWindow] firstResponder]` and `nextResponder` walks in lldb; logging the responder chain or `nextKeyView` by hand; AppKit's hidden Debug menu (`_NS_4445425547`) | `NSResponderDebugPanel.shared.orderFront(nil)` (0.24.0+) | navigation-and-windows |
 | a welcome window shown from `applicationDidFinishLaunching`; `applicationShouldOpenUntitledFile` tricks | `NSDocumentController.launchOptions` + `NSDocumentViewController` / `NSDocumentWindowController` | navigation-and-windows |
 | `addButton(withTitle:)` followed by a `switch` over `.alertFirstButtonReturn`, `.alertSecondButtonReturn`, …; an alert button's `keyEquivalent` set by hand so Escape cancels or Return skips a destructive button; `runModal()` called from a `Task` or other async code | `NSAlertAction` (`.default` / `.cancel` / `.destructive`) with `addAction(_:)` and `preferredAction`, and `await alert.present(for:)` (0.25.0+) | navigation-and-windows |

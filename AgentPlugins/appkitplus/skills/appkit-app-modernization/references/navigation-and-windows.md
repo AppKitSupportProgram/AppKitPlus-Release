@@ -45,6 +45,21 @@ The bars float over the page and are part of its safe area (0.7.0+): lay content
 below the navigation bar and scrolls under it — no inset code. A document view in such a scroll view
 starts at its top only when it or the clip view is flipped; `NSScrollViewController` takes care of that.
 
+Transparent pages on a sidebar's glass (0.26.0+): a navigation controller whose view lies inside
+an `NSGlassEffectView` or `NSVisualEffectView` — a split view's sidebar or inspector, a popover —
+clips the page underneath during a push or pop, so the page on top shows the glass itself instead of
+the other page, and its shadow and dimming stay outside it. No delegate is needed for that; delete a
+`navigationController(_:willShow:)` that puts a colour, a material or a copy of the glass under the
+pages for the transition. `coveredPageClipping` (`.automatic`, `.always`, `.never`) overrides it:
+
+```swift
+navigationController.coveredPageClipping = .always   // transparent pages over the controller's own background
+```
+
+The default parallax, `.navigationParallax`, `.appStoreParallax` and the swipe back clip; `.slide`
+never overlaps the pages; `.zoomingCrossfade`, the zoom transition and a delegate's animator are left
+alone. Objective-C: `coveredPageClipping`, `NSNavigationControllerCoveredPageClippingAlways`.
+
 A page can name the view that takes keyboard focus when it appears, and finish loading before its
 transition starts:
 
@@ -372,6 +387,56 @@ on screen. Objective-C: `+[NSAlertAction actionWithTitle:style:handler:]`, `-[NS
 `.cancel` and a destructive one `.destructive`, delete the key equivalents set by hand, and await
 `present(for:)` where the code awaited or ran the alert.
 
+## Heads-up bezels — `NSBezelAlertPanel` (0.26.0+)
+
+The bezel Xcode shows for "Build Succeeded" or when a search wraps around: an icon and a short message
+over the screen or over a view, removed again after a few seconds. It never takes focus, ignores the
+mouse and shows one at a time. From macOS 26 it is Liquid Glass sized to its content; on macOS 14 and 15
+it is a 200-point square of HUD material (110 points without a message).
+
+**Replaces**: a borderless window or panel made by hand for a transient message — `ignoresMouseEvents`,
+a clear background, an `NSVisualEffectView` with a rounded mask, a timer that fades `alphaValue` and
+orders it out; a toast view added over a window's content; UIFoundation's `SystemHUD`.
+
+```bash
+rg -n -e 'styleMask: *\.borderless' -e 'NSWindowStyleMaskBorderless' -e '\.hudWindow' -e 'SystemHUD' -e 'ignoresMouseEvents *= *true'
+```
+
+```swift
+// Before
+let hud = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+hud.isOpaque = false
+hud.backgroundColor = .clear
+hud.ignoresMouseEvents = true
+hud.level = .floating
+hud.contentView = makeBlurredSquare(symbol: "checkmark.circle", title: "Copied")
+hud.orderFront(nil)
+Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { _ in
+    NSAnimationContext.runAnimationGroup({ $0.duration = 0.5; hud.animator().alphaValue = 0 }) { hud.orderOut(nil) }
+}
+
+// After
+let symbol = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: nil)?
+    .withSymbolConfiguration(.init(pointSize: 64, weight: .regular))
+NSBezelAlertPanel(icon: symbol, message: "Copied", parentWindow: nil, duration: 1.5).orderFront(nil)
+
+// Centred on a view, owned by its window — Xcode's "wrapped around" bezel
+NSBezelAlertPanel(icon: wrapSymbol, message: nil, controlView: editorView, duration: 0.5).orderFront(nil)
+```
+
+The panel keeps itself alive while it shows, so there is nothing to store. `duration` is how long it
+stays fully visible; then it removes itself with its exit animation (`orderOut(_:)`), or at once with
+`orderOutImmediately()`. Ordering a panel front removes the one already showing at once; ordering a
+showing panel front again shows it for a full `duration`. With a parent window the panel is that
+window's child while it shows, so it moves with it; centred on the screen it sits near the bottom. The
+icon is drawn as a template image, tinted for the material, from a copy of the image you pass; give a
+symbol a large point size so it reads well on both systems. Objective-C:
+`-initWithIcon:message:parentWindow:duration:`, `-initWithIcon:message:controlView:duration:`,
+`-orderOutImmediately`.
+
+**Adopting**: delete the hand-made window, its effect view and mask, the timer and the fade; create an
+`NSBezelAlertPanel` where the message was shown and call `orderFront(nil)`.
+
 ## Open and save panels — `NSOpenPanel.Configuration` (0.24.0+)
 
 A panel's settings as a value you keep, copy and compare, with presets for the common tasks.
@@ -443,6 +508,7 @@ rg -n -e 'applicationShouldOpenUntitledFile|applicationOpenUntitledFile' -e 'rec
 func applicationWillFinishLaunching(_ notification: Notification) {
     let launchOptions = NSDocumentController.LaunchOptions()
     launchOptions.title = "My App"
+    launchOptions.style = .translucent   // .classic (Xcode 14), .rounded (Xcode 15), .translucent (Xcode 26, the default)
     launchOptions.primaryAction = NSDocumentLaunchAction(
         title: "New Document", subtitle: nil,
         image: NSImage(systemSymbolName: "plus.square", accessibilityDescription: nil)
@@ -471,6 +537,15 @@ final class TextViewController: NSDocumentViewController {
 answers `undoManager` with the document's. Objective-C: `+[NSDocumentController setLaunchOptions:]`,
 `NSDocumentControllerLaunchOptions`, `-[NSDocumentWindowController initWithDocumentViewController:]`.
 
+`style` (0.26.0+) picks which generation of Xcode's welcome window it looks like:
+`.classic` is a titled window whose rows show each action's subtitle, with a "Show this window when
+<app> launches" checkbox; `.rounded` and `.translucent` are borderless windows whose rows show the
+title only. The checkbox stores its state under
+`NSDocumentController.LaunchOptions.showsWindowAtLaunchDefaultsKey` (0.26.0+) — while it is off,
+the window is not shown at launch but still is when the last document closes — so an app on another
+style can bind its own preference to the same key. Options are read when the window is built: after
+changing one, assign `NSDocumentController.launchOptions` again (the same object will do).
+
 **Adopting**: set the launch options in `applicationWillFinishLaunching`, then delete the welcome
 window controller, the `applicationShouldOpenUntitledFile` override and the `NSDocumentController`
 overrides that existed only for it. Code that created a blank document by calling
@@ -497,8 +572,9 @@ Its three sections:
 
 - **Chain** — the key window, the main window and the first responder, then every object AppKit asks for a nil-targeted
   action in AppKit's order — the key window's chain with the window's delegate, window controller, content view
-  controller and document, the main window's chain, `NSApp` and its delegate, the shared document controller — with
-  the handler of the chosen action marked and the target `targetForAction(_:to:from:)` resolves. The pop-up lists the
+  controller and document, the main window's chain, `NSApp` and its delegate, the shared document controller if the
+  app has one — with the handler of the chosen action marked and the target `targetForAction(_:to:from:)` resolves.
+  The pop-up lists the
   main menu's nil-target actions; `actionSelector` traces any other.
 - **Key View Loop** — the views Tab visits from the first responder, with the reason each skipped view is passed over
   (hidden, refuses first responder, needs Full Keyboard Access).

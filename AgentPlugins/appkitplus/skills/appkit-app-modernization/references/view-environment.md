@@ -67,7 +67,9 @@ trait collection, use `traitCollection.effectiveAppearance.performAsCurrentDrawi
 SwiftUI: content inside an `NSHostingConfiguration` reads the host's traits through
 `EnvironmentValues.hostTraitCollection` or an `EnvironmentKey` conforming to
 `NSTraitBridgedEnvironmentKey`. In an `NSViewRepresentable`, pass SwiftUI's environment down with
-`nsView.traitOverrides.apply(context.environment.resolvedTraitCollection)`.
+`nsView.traitOverrides.apply(context.environment.resolvedTraitCollection)`. Everything on the SwiftUI
+side is in the `AppKitPlusSwiftUI` product (`import AppKitPlusSwiftUI`, 0.26.0+; before it, in
+`AppKitPlus`); `traitOverrides.apply(_:)` stays in AppKitPlus.
 
 Objective-C: `traitCollection`, `traitOverrides`, `-registerForTraitChanges:withHandler:`,
 `-registerForTraitChanges:withTarget:action:`, `-unregisterForTraitChanges:`,
@@ -126,8 +128,8 @@ wherever a non-observable input changes, and delete the coalescing and tracking 
 
 ## View base classes — `NSPlusView`, `NSPlusViewController`, the layer-backed pair and their variants
 
-A view with writable layout margins and `isUserInteractionEnabled` (`NSPlusView`, next release); a view
-controller with first-layout and first-appearance hooks (`NSPlusViewController`, next release); the
+A view with writable layout margins and `isUserInteractionEnabled` (`NSPlusView`, 0.18.0+); a view
+controller with first-layout and first-appearance hooks (`NSPlusViewController`, 0.18.0+); the
 same two already set up for layer-backed drawing (`NSLayerBackedView`, `NSLayerBackedViewController`,
 which inherit from them) — plus the same members on the system classes that cannot inherit from them:
 `NSLayerBackedControl`, `NSLayerBackedTableCellView` and `NSLayerBackedCollectionViewItem`.
@@ -177,6 +179,8 @@ final class DetailViewController: NSLayerBackedViewController {
     override class var viewClass: any NSLayerBackedViewProtocol.Type { CardView.self }
     override func viewDidFirstLayout() { super.viewDidFirstLayout(); selectInitialRow() }
     override func viewDidFirstAppear() { super.viewDidFirstAppear(); startInitialFetch() }
+    // Every appearance, with the view in its window and sized: UIKit's viewIsAppearing(_:).
+    override func viewIsAppearing() { super.viewIsAppearing(); scrollSelectionToVisible() }
 }
 
 // Writable layout margins that drive layoutMarginsGuide.
@@ -218,7 +222,9 @@ them on `NSLayerBackedView` itself, with the same behaviour), plus `layerClass`.
 `NSLayerBackedControl` (0.9.0+) and `NSLayerBackedTableCellView` (0.9.0+): the same members
 on an `NSControl` and an `NSTableCellView`. `NSPlusViewController` (0.18.0+): `viewClass`
 (`any NSPlusViewProtocol.Type`, `NSPlusView` by default), `viewWillFirstLayout` / `viewDidFirstLayout`,
-`viewWillFirstAppear` / `viewDidFirstAppear`, `viewSafeAreaInsetsDidChange`, `menu(for:)`.
+`viewWillFirstAppear` / `viewDidFirstAppear`, `viewIsAppearing()` (0.26.0+; once per appearance, after
+`viewWillAppear()` and before `viewDidAppear()`, with the view in its window and sized — use it in place of
+`viewWillAppear()` for work that needs the view in place), `viewSafeAreaInsetsDidChange`, `menu(for:)`.
 `NSLayerBackedViewController`: all of those, inherited from `NSPlusViewController` (0.18.0+), plus
 `layerBackedView` and `viewUpdateLayer()`; its `viewClass` is typed `any NSLayerBackedViewProtocol.Type`
 (0.8.0+; up to 0.7.0 it is `AnyClass`). The same members on an `NSCollectionViewItem` through
@@ -242,10 +248,13 @@ appearance, or keeps its own drawing.
 rg -n -e 'layer\??\.(cornerRadius|cornerCurve|backgroundColor|borderWidth|borderColor|shadow\w+|masksToBounds)\s*='
 ```
 
-**Adopting**: change the superclass, move drawing into `updateLayer()`, and delete the layer setup and
-the once-flags. A view that must keep drawing in `draw(_:)` derives from `NSPlusView` instead, and its
-controller from `NSPlusViewController` (0.18.0+) — `NSLayerBackedView` never calls `draw(_:)` unless
-`wantsUpdateLayer` is overridden to return `false`, which is the way on releases before `NSPlusView`. A control changes `NSControl` to `NSLayerBackedControl` and keeps drawing through its cell —
+**Adopting**: change the superclass, and delete the layer setup and the once-flags. A view that only
+sets layer properties moves that into `updateLayer()`. A view that draws keeps its `draw(_:)`: a
+subclass of `NSLayerBackedView` or `NSLayerBackedTableCellView` that overrides it is drawn (0.26.0+; before it, also override `wantsUpdateLayer` to return `false`), keeps being redrawn as it
+resizes, and is not sent `updateLayer()` — it sets its other layer properties in
+`updateProperties()`, or in `layout()` when they depend on the size. A view that draws and wants none
+of the layer defaults derives from `NSPlusView` instead, and its controller from
+`NSPlusViewController` (0.18.0+). A control changes `NSControl` to `NSLayerBackedControl` and keeps drawing through its cell —
 nothing to override. A table cell view changes `NSTableCellView` to `NSLayerBackedTableCellView`; its
 `directionalLayoutMargins` keep laying out content configuration as before. An item changes
 `NSCollectionViewItem` to `NSLayerBackedCollectionViewItem` and drops its own `loadView()` when that
@@ -440,6 +449,43 @@ The registered effect is accepted everywhere an `NSEffect` is: `NSEffectView.eff
 `@import AppKitPlus.NSEffectSubclass;`, `+[NSEffectHandler registerHandler:]`, `+effectClass`,
 `backingViewClass`, `-applyEffect:toBackingView:`, and — for a backing view with a content slot of
 its own — `-attachContentView:toBackingView:` / `-detachContentView:fromBackingView:`.
+
+### Glass's private settings — `import AppKitPlus.SPI` (0.26.0+)
+
+**Replaces**: an app's own declarations of `NSGlassEffectView`'s private members (`_variant`, `_subvariant`,
+`_interactionState`, …) in a bridging header, `setValue(_:forKey: "_variant")`, and digging the backing
+`NSGlassEffectView` out of an effect view to set them.
+
+```bash
+rg -n -e '"_(variant|subvariant|interactionState|subduedState|scrimState|contentLensing|adaptiveAppearance)"' \
+      -e 'set_variant' -e 'set_subvariant'
+```
+
+The glass AppKit draws for its own sidebars, inspectors, popovers, menus and selected tabs differs from the public
+regular and clear styles by a handful of private settings. `AppKitPlus.SPI` declares them on `NSGlassEffectView`,
+typed, and gives `NSGlassEffect` the same seven settings that render, so an `NSEffectView` passes them on to its glass.
+
+```swift
+import AppKitPlus
+import AppKitPlus.SPI
+
+let glass = NSGlassEffect(style: .regular)
+glass._variant = .abuttedSidebar          // the split view's sidebar glass
+glass._subvariant = .menu                 // a name DesignLibrary knows; any string works
+glass._adaptiveAppearance = .off
+effectView.effect = glass
+
+glassEffectView._interactionState = .rollover   // straight on an NSGlassEffectView
+```
+
+`_variant` left at `.default` follows `style`; any other variant replaces it. A `_subvariant` the running
+system does not know changes nothing. The settings are copied, compared and archived with the effect. Read
+each member's documentation in the header before use: two of them, `_interactionState` and
+`_adaptiveAppearance`, end the process for a value outside their enum when set on the view directly (an
+`NSGlassEffect` does not pass such a value on). Objective-C: `@import AppKitPlus.SPI;`.
+
+**Adopting**: delete the app's own declarations and KVC strings; set the values on the `NSGlassEffect` an
+`NSEffectView` shows, or on the `NSGlassEffectView` the app builds itself.
 
 ## Appearance proxies — `appearance()`
 

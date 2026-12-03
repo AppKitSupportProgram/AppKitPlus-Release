@@ -1,6 +1,6 @@
 # Interactions and Controls
 
-Drag and drop, pasteboard values, scroll paging and snapping, deferred menu items, tab bars, closure actions,
+Drag and drop, pasteboard values, scroll paging and snapping, deferred menu items, tab bars, closure actions, two-way value bindings,
 button configurations, and a few smaller replacements.
 
 ## Drag and drop — `NSDragInteraction`, `NSDropInteraction`, `NSSpringLoadedInteraction`
@@ -1785,6 +1785,69 @@ control's own `target` / `action` (or `addAction(_:)`) for its primary action.
 **Adopting**: delete the `@objc` handler methods and trampolines. Actions sent up the responder chain
 — nil-targeted menu items such as `copy:` and `undo:`, and items enabled through `validateMenuItem(_:)`
 — stay target/action.
+
+## Two-way value bindings — `bind(_:from:to:)` (0.26.0+)
+
+**Replaces**: an action method per control that copies its value into the model, plus `didSet`, KVO or
+`observe {}` code that copies the model back into the control and a flag that stops the echo; Cocoa
+bindings — `bind(_:to:withKeyPath:options:)`, Interface Builder bindings to an `NSObjectController` or
+`@objc dynamic` properties — and their `NSValueTransformer`s and formatters.
+
+```bash
+rg -n -e '\.bind\(\s*(\.value|NSBindingName|\.title|\.enabled)' -e 'withKeyPath:' -e 'NSObjectController|NSValueTransformer' \
+      -e '@objc dynamic var' -e '(stringValue|doubleValue|integerValue|state)\s*=\s*(model|viewModel|settings)\.' \
+      -e '(model|viewModel|settings)\.\w+\s*=\s*sender\.(stringValue|doubleValue|integerValue|state)'
+```
+
+```swift
+@Observable final class DocumentSettings {
+    var title = ""
+    var volume = 0.5
+    var price: Decimal = 0
+    var isLocked = false
+}
+
+titleField.bind(settings, from: \.title, to: \.stringValue)
+volumeSlider.bind(settings, from: \.volume, to: \.doubleValue)
+priceField.bind(settings, from: \.price, to: \.stringValue, format: .currency(code: "USD"))
+lockedCheckbox.bind(settings, from: \.isLocked, to: \.state, conversion: .buttonState)
+searchField.bind(search, from: \.query, to: \.stringValue, options: .continuouslyUpdatesValue)
+
+titleField.unbind(\.stringValue)
+```
+
+The model comes first and its key path after it, so the editor completes the model's properties. The
+model must be `Observable`: a change to the bound property reaches the control in its next properties
+pass, after the control's own `updateProperties()`. The user's change reaches the model before the
+control's action is sent, so a target reading the model sees the new value — keep the target/action for
+what should happen next, not for copying the value. A text field writes back when editing ends, or on
+every change with `.continuouslyUpdatesValue`, and is not overwritten while the user types.
+`NSControlValueBinding.Conversion(controlValue:modelValue:)` converts between two types; return `nil`
+from `modelValue` to reject a value. Other state that follows the model — `isEnabled`, `isHidden` — goes
+in `updateProperties()` (see view-environment).
+
+Objective-C, and a model that is key-value observed rather than `Observable`: build the binding from
+two blocks and call `setNeedsUpdate` when the model changes.
+
+```objc
+__weak typeof(self) weakSelf = self;
+NSControlValueBinding *binding = [[NSControlValueBinding alloc] initWithUpdateControlHandler:^(NSTextField *field) {
+    if (![field.stringValue isEqualToString:weakSelf.document.title]) {
+        field.stringValue = weakSelf.document.title;
+    }
+} updateModelHandler:^BOOL(NSTextField *field) {
+    weakSelf.document.title = field.stringValue;
+    return YES;
+}];
+[titleField addValueBinding:binding forKey:@"stringValue"];
+// in the document's observer:
+[[titleField valueBindingForKey:@"stringValue"] setNeedsUpdate];
+```
+
+**Adopting**: bind a control before anything key-value observes it. Remove the Cocoa binding of a
+property before binding it here, and delete the copy-in action methods, the copy-out observers and the
+echo flags. One control property has one binding: binding it again, from Swift or Objective-C, replaces
+the earlier one.
 
 ## Button styling — `NSButton.Configuration`
 

@@ -569,6 +569,16 @@ and keep only the cell's own (they are listed first).
 **Replaces**: an `NSHostingView(rootView:)` embedded in an `NSTableCellView` or
 `NSCollectionViewItem`, pinned with constraints and updated through `rootView` on reuse.
 
+`NSHostingConfiguration` is in the `AppKitPlusSwiftUI` product, which brings AppKitPlus along
+(0.26.0+; before it, in `AppKitPlus`). A file that uses it imports both, and a target linking
+`AppKitPlusStatic` depends on `AppKitPlusSwiftUIStatic`:
+
+```swift
+import AppKitPlus
+import AppKitPlusSwiftUI
+import SwiftUI
+```
+
 ```bash
 rg -l 'class \w+\s*:\s*NS(TableCellView|CollectionViewItem)' | xargs rg -n 'NSHostingView\(rootView:|\.rootView\s*='
 ```
@@ -589,7 +599,7 @@ tableView.usesAutomaticRowHeights = true
 Modifiers: `.background { … }`, `.background(_:)` with a `ShapeStyle`, `.margins(_:_:)`,
 `.minSize(width:height:)`. SwiftUI content reads the host's traits through
 `EnvironmentValues.hostTraitCollection`, or through an `EnvironmentKey` that conforms to
-`NSTraitBridgedEnvironmentKey`.
+`NSTraitBridgedEnvironmentKey` — both in `AppKitPlusSwiftUI` too.
 
 **Adopting**: delete the hosting view, its constraints and the reuse code; pass cell state into the
 SwiftUI view as an input, as above.
@@ -658,7 +668,8 @@ func showResults(_ results: [SearchResult]) {
 `NSContentUnavailableView(configuration:)` is the view itself, for laying one out by hand.
 
 An empty state written in SwiftUI is assigned the same way —
-`contentUnavailableConfiguration = NSHostingConfiguration { EmptyLibraryView() }` — and so is a content
+`contentUnavailableConfiguration = NSHostingConfiguration { EmptyLibraryView() }`, with
+`import AppKitPlusSwiftUI` — and so is a content
 configuration of your own; its `updated(for:)` receives the `NSContentUnavailableConfigurationState`,
 `searchText` included.
 
