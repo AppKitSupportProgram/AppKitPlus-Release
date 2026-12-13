@@ -136,6 +136,100 @@ before/after snapshots and a per-section transaction. To also drag rows out or a
 elsewhere, set the table view's `dragDelegate` / `dropDelegate` (0.24.0+, see
 [interactions-and-controls](interactions-and-controls.md)); the reordering stays with the data source.
 
+## Column headers — `NSConfigurableTableHeaderView` (0.27.0+)
+
+A table header styled by a configuration value, column by column and state by state: background, column
+separators, bottom line, title font, colour and alignment, an image, padding and the sort indicator, with a
+different look for a pressed, selected, sorted, dragged or inactive column. Clicking, sorting, reordering and
+resizing columns stay AppKit's, and so do the dragging images and accessibility.
+
+**Replaces**: an `NSTableHeaderCell` subclass drawing its own background, separators, title or sort triangle; an
+`NSTableHeaderView` subclass overriding `draw(_:)`; `font` / `textColor` set on a column's `headerCell`; the header
+height set on its frame followed by `tile()`; buttons, pop-ups or badges laid over a column header by hand.
+
+```bash
+rg -n -e 'NSTableHeaderCell' -e 'NSTableHeaderView' -e 'headerCell\.(font|textColor|attributedStringValue)' \
+      -e 'headerView\??\.frame' -e 'drawSortIndicator'
+```
+
+```swift
+let headerView = NSConfigurableTableHeaderView()
+tableView.headerView = headerView                 // or give the nib's header view this class
+headerView.frame.size.height = 34                 // the scroll view lays itself out again
+
+var configuration = NSTableColumnHeaderConfiguration.plain()
+configuration.background?.backgroundColor = .windowBackgroundColor   // an NSBackgroundConfiguration
+configuration.titleTextProperties.font = .systemFont(ofSize: 12, weight: .semibold)
+configuration.sortIndicatorColor = .controlAccentColor
+configuration.showsSecondarySortIndicators = true // numbered indicators on the secondary sort columns
+headerView.configuration = configuration
+
+headerView.configurationUpdateHandler = { column, state, configuration in
+    var configuration = configuration
+    if column.identifier.rawValue == "size" { configuration.titleTextProperties.alignment = .right }
+    if state.isHighlighted { configuration.background?.backgroundColor = .selectedContentBackgroundColor }
+    return configuration
+}
+headerView.setAccessories([.badge(count: rows.count)], for: nameColumn)
+headerView.setAccessories([.detail(popover: { _ in SizeHelpViewController() })], for: sizeColumn)
+```
+
+The background is a full `NSBackgroundConfiguration`, shown under the titles, separators and sort indicators:
+
+```swift
+configuration.background?.image = gradientImage                     // stretched over each column header
+
+let material = NSVisualEffect(material: .headerView)
+material.blendingMode = .withinWindow                                // blurs the rows scrolling beneath
+configuration.background?.backgroundColor = .clear
+configuration.background?.visualEffect = material
+
+headerView.configurationUpdateHandler = { column, _, configuration in  // a view of its own in every column
+    var configuration = configuration
+    configuration.background?.backgroundColor = .clear                // the colour is drawn over the view
+    configuration.background?.customView = columnBackgroundViews[column.identifier]  // the same view every time
+    return configuration
+}
+```
+
+**Two looks, chosen by the base `configuration`.** `.automatic()` (the default) keeps AppKit's translucent header —
+AppKit draws the background, separators and pressed fill, and the configuration sets the title, image, padding and
+sort indicator; their colours blend with the material behind the header, like AppKit's own titles. Setting
+`background` (an `NSBackgroundConfiguration`), `separatorColor` or `bottomSeparatorColor` on the base configuration
+makes the header custom-drawn: it shows each column's background, separators, bottom line, title and sort indicators
+in views of its own, every colour exactly as configured, the titles laid out as AppKit lays them out. The background
+decides whether the header is opaque — one that is not, such as a material or a colour with transparency, shows the
+rows scrolling beneath it — and with only separators or a bottom line AppKit's opaque fill stays. `.plain()` starts
+there with colours close to the system look, its background a `.clear()` configuration filled with the
+opaque grey AppKit's own opaque header uses, and a pressed column gets `tertiarySystemFillColor` over that
+colour. Choose per header, not per column: a configuration returned from
+`configurationUpdateHandler` can change those members only on a header that is already custom-drawn. A custom view
+shows in one column only, so hand each column its own from the handler; backgrounds take no clicks.
+
+The state carries `isHighlighted` (pressed or dragged), `isSelected`, `isDisabled`, `sortDirection`, `sortPriority`
+(`nil` when unsorted, 0 for the primary column), `isSortable`, `isReordering` and the traits, among them
+`activeAppearance` for an inactive window. Call `setNeedsUpdateConfiguration()` when the handler reads state from
+outside the header; a change of the table's `sortDescriptors` redraws every column without it. `updated(for:)`
+updates the background for the same state, so a background that follows selection elsewhere follows it here too.
+
+The header replaces each column's plain `NSTableHeaderCell` with its own, keeping the title — attributed titles
+included — alignment, indicator image, tag, represented object and menu, and gives the columns plain cells back when
+it is taken off the table. Read `headerCell` again after setting the header, and set the cell's other settings, a
+formatter for one, after it. Give a column header an image with the configuration's `image`. A header cell subclass of
+your own stays and draws as before, and while a column has one, AppKit's opaque fill stays behind the header. Accessories are the same `NSViewAccessory` values a cell takes, every
+kind but `.actionMenu`: the title is truncated before them and the sort indicator moves inside them, and a click on
+one that acts on it does not sort the column.
+
+Objective-C: `NSConfigurableTableHeaderView` (`configuration`, `configurationUpdateHandler`,
+`-setNeedsUpdateConfiguration`, `-setAccessories:forTableColumn:`, `-accessoriesForTableColumn:`),
+`NSTableColumnHeaderConfiguration` (`+automaticConfiguration`, `+plainConfiguration`, `-updatedConfigurationForState:`,
+`background`, `titleTextProperties`), `NSTableColumnHeaderTextProperties`,
+`NSTableColumnHeaderConfigurationState`, `NSTableColumnHeaderSortDirection`.
+
+**Adopting**: delete the header cell subclass and the code that assigned it to every column, the `draw(_:)` override
+and the `tile()` after setting the height; move the drawing into the configuration — per-column and per-state
+differences into `configurationUpdateHandler` — and the views laid over the header into `setAccessories(_:for:)`.
+
 ## Browsers — `NSViewBasedBrowser` + `NSBrowserDiffableDataSource`
 
 Rows that are real `NSView`s, the way Finder's column view has them, fed by a snapshot.
@@ -174,6 +268,155 @@ Objective-C: `-initWithBrowser:cellProvider:`, `delegate`, `leafItemProvider`, `
 
 **Adopting**: replace the `NSBrowser` with `NSViewBasedBrowser`, delete the item / matrix delegate
 methods, and route the delegate methods you keep through `dataSource.delegate`.
+
+## Boards — `NSBoardView` + `NSBoardViewDiffableDataSource` (0.27.0+)
+
+A board of columns of cards — GitHub Projects' Board layout, Reminders' columns view: each column scrolls
+vertically on its own, the board scrolls horizontally, and the user drags cards within a column and between
+columns. One snapshot feeds it: each section is a column, each item a card. Cards are `NSBoardCardView`s
+(or subclasses) — a background, a top row of accessories, content, and a wrapping bottom row of accessories —
+dequeued through an `NSBoardView.CardRegistration`; headers are `NSBoardColumnHeaderView`s, which host a
+content configuration and accessories. No collection view type appears in the board's API.
+
+**Replaces**: collection or table views laid side by side in a horizontal `NSScrollView` or stack view, one
+data source per column; selection kept in step across the columns by hand; `pasteboardWriterForItemAt` /
+`validateDrop` / `acceptDrop` moving cards between columns, with hand-computed deletes and inserts; a nested
+scroll view that swallows horizontal swipes; column headers rebuilt to update a count.
+
+```bash
+rg -n -e 'NSStackView.*(NSCollectionView|NSTableView)' -e 'columns?CollectionViews?' -e 'kanban|Kanban' \
+      -e 'pasteboardWriterForItemAt' -e 'validateDrop.*proposedIndexPath' -e 'wantsForwardedScrollEvents'
+```
+
+```swift
+private var dataSource: NSBoardViewDiffableDataSource<Phase, Issue.ID>!   // keep it: the board holds it weakly
+
+boardView.columnWidth = 260
+boardView.allowsMultipleSelection = true
+boardView.delegate = self
+
+let cardRegistration = NSBoardView.CardRegistration<NSBoardCardView, Issue.ID> { [unowned self] card, _, identifier in
+    guard let issue = store.issue(withIdentifier: identifier) else { return }
+    var content = card.defaultContentConfiguration()          // .cell() with unlimited lines
+    content.text = issue.title
+    card.contentConfiguration = content
+    card.topLeadingAccessories = [.image(issue.statusImage), .label(text: "#\(issue.number)")]
+    card.topTrailingAccessories = [.avatar(initials: issue.assignee.initials,
+                                           options: .init(tintColor: issue.assignee.color, name: issue.assignee.name))]
+    card.bottomAccessories = [.badge(text: issue.status, options: .init(tintColor: .systemOrange))]
+}
+dataSource = NSBoardViewDiffableDataSource<Phase, Issue.ID>(boardView: boardView) { boardView, indexPath, identifier in
+    boardView.dequeueConfiguredReusableCard(using: cardRegistration, for: indexPath, item: identifier)
+}
+
+let headerRegistration = NSBoardView.ColumnHeaderRegistration<NSBoardColumnHeaderView, Phase> { [unowned self] header, _, phase in
+    var content = header.defaultContentConfiguration()
+    content.text = phase.title
+    header.contentConfiguration = content
+    header.accessories = [.badge(count: dataSource.snapshot().numberOfItems(inSection: phase))]
+}
+dataSource.columnHeaderProvider = { boardView, column, _ in
+    boardView.dequeueConfiguredReusableColumnHeader(using: headerRegistration, for: column)
+}
+
+dataSource.reorderingHandlers.canReorderItem = { _ in true }
+dataSource.reorderingHandlers.didReorder = { [unowned self] transaction in
+    for sectionTransaction in transaction.sectionTransactions {     // write the move back to the model
+        let phase = sectionTransaction.sectionIdentifier
+        store.setIdentifiers(transaction.finalSnapshot.itemIdentifiers(inSection: phase), in: phase)
+    }
+}
+
+var snapshot = NSDiffableDataSourceSnapshot<Phase, Issue.ID>()
+snapshot.appendSections(Phase.allCases)
+for phase in Phase.allCases { snapshot.appendItems(store.identifiers(in: phase), toSection: phase) }
+dataSource.apply(snapshot, animatingDifferences: false)
+
+// NSBoardViewDelegate: double-click or Return on a card.
+func boardView(_ boardView: NSBoardView, performPrimaryActionForItemAt indexPath: IndexPath) {
+    guard let identifier = dataSource.itemIdentifier(for: indexPath) else { return }
+    store.open(identifier)
+}
+```
+
+- **Index paths are board index paths**: `section` is the column, `item` the card's place in it — for the
+  provider, the registration handlers, the delegate, selection and scrolling alike.
+- **Dequeue only inside the providers** — or inside `boardView(_:cardForItemAt:)` and
+  `boardView(_:headerViewForColumn:)` of a plain data source — with the index path or column they were given,
+  and create each registration once. Return the card the dequeue gave you.
+- **A card measures itself**: as wide as the column less 16 pt, as tall as its margins (10 pt by default),
+  accessory rows and content need. Content is `contentConfiguration` or views a subclass constrains to the four
+  edges of `contentView`. Its background defaults to `.boardCard()`: continuous corner radius 10,
+  `quaternaryLabelColor` fill, an accent-colour stroke while selected.
+- **Card state**: override `updateConfiguration(using:)` or set `configurationUpdateHandler`; the
+  `NSBoardCardConfigurationState` carries `isSelected`, `dragState`, `isHovered`. Reset subclass state in
+  `prepareForReuse()`. `cardForItem(at:)`, `indexPath(for:)` and `headerView(forColumn:)` answer for what is
+  on screen.
+- **Headers follow the snapshot by themselves**: after every apply the board calls `columnHeaderProvider`
+  again for the headers it has, and the dequeue hands back the existing header for the registration handler
+  to configure — so a count read from `dataSource.snapshot()` there stays current.
+- **One selection across columns**: `selectionIndexPaths`, `isSelectable`, `allowsMultipleSelection`,
+  `allowsEmptySelection`, and the delegate's `shouldSelectItemsAt` / `didSelectItemsAt` family. Left and
+  right arrows move between columns.
+- **Dragging**: nothing drags until `reorderingHandlers.canReorderItem` is set. A drop moves the cards in the
+  data source's snapshot and applies it animated, then calls `didReorder` — write the move back to your
+  model there, or the next snapshot you build puts the cards back. Redirect or refuse a drop with the
+  delegate's `boardView(_:targetIndexPathForMoveOfItemsAt:toProposedIndexPath:)`; its index paths name the
+  gap between cards. Drags stay inside the board.
+- **Scrolling**: `scrollToItems(at:scrollPosition:)` brings the column into view, then the card into its
+  column; `NSBoardView.ScrollPosition` has `.leading` / `.centeredHorizontally` / `.trailing` for the column
+  and `.top` / `.centeredVertically` / `.bottom` for the card. Animated inside an `NSAnimationContext` group with
+  `allowsImplicitAnimation`.
+
+Objective-C: `-initWithBoardView:cardProvider:`, `columnHeaderProvider`,
+`-applySnapshot:animatingDifferences:completion:`, `reorderingHandlers` (`canReorderItemHandler`,
+`willReorderHandler`, `didReorderHandler` — read, change and set back), `-itemIdentifierForIndexPath:`,
+`-indexPathForItemIdentifier:`, `-sectionIdentifierForIndex:`, `-indexForSectionIdentifier:`;
+`+[NSBoardCardRegistration registrationWithCardClass:configurationHandler:]`,
+`+[NSBoardColumnHeaderRegistration registrationWithHeaderClass:configurationHandler:]`,
+`-[NSBoardView dequeueConfiguredReusableCardWithRegistration:forIndexPath:item:]`,
+`-dequeueConfiguredReusableColumnHeaderWithRegistration:forColumn:`, `-cardForItemAtIndexPath:`,
+`-indexPathForCard:`, `-headerViewForColumn:`, `-scrollToItemsAtIndexPaths:scrollPosition:` with
+`NSBoardViewScrollPosition`; `+[NSBackgroundConfiguration boardCardConfiguration]`;
+`NSViewAccessoryAvatar` (`-initWithInitials:`, `-initWithImage:`, `diameter`, `name`).
+
+**Without diffable — `NSBoardViewDataSource` (0.27.0+)**: to decide every change yourself, adopt
+`NSBoardViewDataSource` the way `NSCollectionViewDataSource` is adopted, set it as `boardView.dataSource` (held
+weakly), and tell the board each change with the same-named update methods.
+
+```swift
+func numberOfColumns(in boardView: NSBoardView) -> Int { columns.count }
+func boardView(_ boardView: NSBoardView, numberOfItemsInColumn column: Int) -> Int { columns[column].count }
+func boardView(_ boardView: NSBoardView, cardForItemAt indexPath: IndexPath) -> NSBoardCardView {
+    boardView.dequeueConfiguredReusableCard(using: cards, for: indexPath, item: columns[indexPath.section][indexPath.item])
+}
+
+boardView.animator().performBatchUpdates {                 // through animator() to animate
+    columns[0].insert(issue, at: 0)
+    boardView.insertItems(at: [IndexPath(item: 0, section: 0)])
+    boardView.moveItem(at: IndexPath(item: 2, section: 1), to: IndexPath(item: 0, section: 2))
+}
+```
+
+- UICollectionView's batch rules: deletes and reloads name positions before the batch, inserts positions after
+  it, a move goes from before to after. Afterwards the board asks the counts again and raises
+  `NSInternalInconsistencyException` when they disagree. `insertColumns(_:)`, `deleteColumns(_:)`,
+  `reloadColumns(_:)`, `moveColumn(_:toColumn:)`, `insertItems(at:)`, `deleteItems(at:)`, `reloadItems(at:)`,
+  `reconfigureItems(at:)`, `moveItem(at:to:)`; each outside a batch is a batch of its own. `reloadData()` asks
+  for everything again without animation and clears the selection.
+- Animated only through `animator()` or inside a group with `allowsImplicitAnimation`; otherwise every card on
+  screen is dequeued again, as for a snapshot applied without animation.
+- Headers: implement `boardView(_:headerViewForColumn:)`. A plain data source has no section identifiers, so a
+  `ColumnHeaderRegistration`'s section is the column's position — make `Section` `Int`.
+- Dragging: implement `boardView(_:canMoveItemAt:)` and `boardView(_:moveItemsAt:to:)`. The board calls the
+  latter on a drop with the cards' index paths before the move and the first card's after it; move your model
+  there only — the board moves the cards itself.
+- A diffable data source is the board's `dataSource` while it fills the board; the update methods raise then.
+
+**Adopting**: move each column's content into one snapshot with a section per column, turn the per-column
+cell code into one card registration — labels and badges become accessories of the card's rows — and replace the column views, their scroll views and the code
+syncing them with one `NSBoardView`. Delete the hand-written drag methods; keep the model update they made
+in `didReorder`.
 
 ## List and scroll view controllers — `NSTableViewController` and friends (0.7.0+)
 
@@ -444,7 +687,8 @@ final class HoverRowView: NSTableRowView {
 }
 ```
 
-Background styles: `.clear()`, `.listCell()`, `.listHeader()`, `.listFooter()`. Properties:
+Background styles: `.clear()`, `.listCell()`, `.listHeader()`, `.listFooter()`, `.boardCard()` (0.27.0+; the
+card shell of `NSBoardView` and the default background of `NSBoardCardView`, usable on any collection item). Properties:
 `backgroundColor`, `backgroundColorTransformer`, `cornerRadius`, `backgroundInsets`, `visualEffect`,
 `image`, `customView`, `strokeColor`, `strokeWidth`, `strokeOutset`, `shadowProperties`.
 
@@ -540,6 +784,11 @@ row, and on an emphasized selection they turn the contrasting colour by themselv
 kind may share a row. To move a progress on, assign `accessories` again with the new fraction — the
 view is updated in place.
 
+`.avatar(initials:options:)` / `.avatar(image:options:)` (0.27.0+) show a person: a circle filled with
+`tintColor` (system grey when nil) and white initials, or an image cut to a circle; `options.diameter`
+(default 20) and `options.name` — the tooltip, and what a board card's accessibility label reads. Like the
+other display-only accessories it takes no clicks; its circle keeps its colours on an emphasized row.
+
 `.switch`, `.stepper`, `.button` and `.slider` (0.20.0+) are AppKit's own controls. Their
 closures run when the user acts on them, never when `accessories` is assigned again with other
 values: set the model in the closure and reassign from the model — the control is updated in place,
@@ -554,7 +803,7 @@ receives an `NSViewAccessoryPopoverPresentation`), `NSViewAccessoryCheckmark`,
 `NSViewAccessoryPopUpMenu`, `NSViewAccessoryActionMenu`, `NSViewAccessoryLabel`,
 `NSViewAccessoryCustomView`; `NSViewAccessoryImage`, `NSViewAccessoryProgress`,
 `NSViewAccessoryBadge`, `NSViewAccessorySwitch`, `NSViewAccessoryStepper`, `NSViewAccessoryButton`,
-`NSViewAccessorySlider` (0.20.0+); `-[NSView setAccessories:]`.
+`NSViewAccessorySlider` (0.20.0+); `NSViewAccessoryAvatar` (0.27.0+); `-[NSView setAccessories:]`.
 
 **Adopting**: delete the hand-built controls and their constraints; the cell content moves aside for
 the accessories on its own. Selection changes from a pop-up accessory arrive in

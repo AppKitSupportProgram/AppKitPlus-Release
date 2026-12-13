@@ -329,6 +329,18 @@ drawer.open(on: .maxX)
 too. Objective-C: `+defaultConfiguration`, `+inspectorConfiguration` and the other presets,
 `-initWithContentSize:preferredEdge:configuration:`.
 
+**Dimming the parent, closing on an outside click (0.27.0+)**: in place of an overlay view laid over
+the parent window and an `NSEvent` monitor that closes the drawer, set them on the configuration.
+
+```swift
+configuration.dimsParentWhenOpen = true          // dims the parent's content area; the dim takes its clicks
+configuration.parentDimColor = .black.withAlphaComponent(0.25)   // nil: 15% black
+configuration.closesOnOutsideClick = true        // a click in the parent's content area closes it once the click is over
+```
+
+The click still reaches the parent's control, so a button whose action is `toggle(_:)` closes the drawer
+once; `modernDrawerShouldClose(_:)` can keep it open. Both take effect at once when set on an open drawer.
+
 **Adopting**: rename per the table, keep the drawer in a stored property, and move drawers defined
 in a nib into code.
 

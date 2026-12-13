@@ -1,7 +1,7 @@
 # Animation and Drawing
 
-Block-based view animation, image and PDF renderers, UIKit-style path construction, and a
-lightweight label.
+Block-based view animation, image and PDF renderers, a tiled layer for large content, UIKit-style path
+construction, and a lightweight label.
 
 ## View animation — the `NSView.animate` family (macOS 15; macOS 14 (0.24.0+))
 
@@ -196,6 +196,65 @@ A renderer for another output subclasses `NSGraphicsRenderer` with the hooks in
 **Adopting**: move the drawing into the actions block. Drawing code written for an unflipped
 `lockFocus` context flips its y coordinates. Images meant to redraw themselves when the appearance or
 backing scale changes stay on `NSImage(size:flipped:drawingHandler:)`.
+
+## Large content in tiles — `NSTiledLayer` (0.27.0+)
+
+**Replaces**: `CATiledLayer` and its `drawLayer(_:in:)` delegate reading `context.boundingBoxOfClipPath`; a long list,
+document or table drawn into one layer or `draw(_:)` as tall as the content; bitmaps cached by hand for regions of a
+large view and invalidated on edits.
+
+```bash
+rg -n -e 'CATiledLayer' -e 'levelsOfDetail|tileSize\s*=' -e 'boundingBoxOfClipPath'
+```
+
+```swift
+let tiledLayer = NSTiledLayer()
+tiledLayer.frame = CGRect(x: 0, y: 0, width: contentWidth, height: contentHeight)
+documentView.wantsLayer = true
+documentView.layer?.addSublayer(tiledLayer)          // or return it from makeBackingLayer() of a flipped view
+
+// The handler runs on several threads and must keep reading the latest data: assigning a new handler discards
+// every cached tile. So it reads an immutable snapshot the main thread replaces under a lock.
+let currentSnapshot = OSAllocatedUnfairLock(initialState: model.snapshot())     // import os
+tiledLayer.drawingHandler = { context, rectangle, cancellation in   // origin at the top left
+    let snapshot = currentSnapshot.withLock { $0 }
+    for row in snapshot.rows(in: rectangle) {
+        if cancellation.isCancelled { return }
+        row.draw(in: context)
+    }
+}
+
+tiledLayer.tileSize = CGSize(width: 256, height: 256) // default NSTiledLayer.automaticTileSize: wide tiles
+
+// A row changed: new data, then the rectangle it covers (or setNeedsRedraw() for everything).
+currentSnapshot.withLock { $0 = model.snapshot() }
+tiledLayer.setNeedsRedraw(in: changedRectangle)
+
+// A row inserted at the top: update the data, resize, then move the cached pixels. Resize through frame: bounds
+// alone grows the layer around its centre, its anchor point.
+currentSnapshot.withLock { $0 = model.snapshot() }
+let oldBounds = tiledLayer.bounds
+tiledLayer.frame.size.height += rowHeight
+tiledLayer.moveContents(in: oldBounds, by: CGSize(width: 0, height: rowHeight))
+```
+
+What is visible is drawn during the layer's own `display`, so nothing appears blank; the tiles ahead of the scroll
+direction are drawn on a background queue, several at a time, and that goes on after scrolling stops. The drawing
+handler is called on the main thread, on several threads at once and on a background queue, so it reads data the main
+thread does not change while it runs. `setNeedsRedraw(in:)` keeps the pixels of tiles on screen outside the rectangle:
+the handler then gets only the part inside each tile, with the context clipped to it, so pass a rectangle that covers
+every changed pixel, strokes and antialiased edges included. The layer finds its visible
+region by itself from its superlayers up to the scroll view's clip view; put it in the document view, or in a view
+inside it. `contentsScale` starts at the main screen's scale: set it again from the hosting view's
+`viewDidChangeBackingProperties`. `contentsFormat` picks 8-bit sRGB, 16-bit extended sRGB or grayscale tiles.
+
+Objective-C: `drawingHandler`, `tileSize`, `NSTiledLayerAutomaticTileSize`, `-setNeedsRedraw`,
+`-setNeedsRedrawInRect:`, `-moveContentsInRect:byOffset:`, `NSTiledLayerDrawingCancellation.cancelled`.
+
+**Adopting**: move the delegate's `drawLayer(_:in:)` body into `drawingHandler`, drawing `rectangle` in top-left
+coordinates rather than the clip box. Replace `setNeedsDisplay(_:)` on the tiled layer with `setNeedsRedraw(in:)`.
+`CATiledLayer.tileSize` is in pixels, `NSTiledLayer.tileSize` in points. Code that animated `CATiledLayer`'s fade-in or
+zoomed with `levelsOfDetail` has no counterpart: there is no fade, and zooming smoothly needs one layer per scale.
 
 ## Path construction — UIKit-style `NSBezierPath`
 

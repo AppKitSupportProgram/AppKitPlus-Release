@@ -8,7 +8,7 @@
 
 import PackageDescription
 
-let version = "0.26.0"
+let version = "0.27.0"
 
 let package = Package(
     name: "AppKitPlus",
@@ -28,27 +28,27 @@ let package = Package(
         .binaryTarget(
             name: "AppKitPlus",
             url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release/releases/download/\(version)/AppKitPlus.xcframework.zip",
-            checksum: "179386dbc0d936ee5acb07276f003da272506e57525289a000aa95e369e16dd7"
+            checksum: "e7e20c5f9d883a802e579a83154c5c9c9b0c4ec9ac89ca39502b5029aa936106"
         ),
         .binaryTarget(
             name: "AppKitPlusStatic",
             url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release/releases/download/\(version)/AppKitPlusStatic.xcframework.zip",
-            checksum: "f2c0c71bbfb68a84efd5f2a87e5e5e189204bc4f425206b9d48dc9e4883afd29"
+            checksum: "4a3ae55eae7d3ebc47cc1ed8928a374a44059f17c7082f6442ff71e5d094d620"
         ),
         .binaryTarget(
             name: "AppKitPlusSwiftUI",
             url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release/releases/download/\(version)/AppKitPlusSwiftUI.xcframework.zip",
-            checksum: "2d23dd5b974d5a0323a516928d5c56ef9dae536523d0c3d62ef50e7dced3d1e1"
+            checksum: "fc6b82b46be3376625863e9d649bc8b397f40b3b606853e6cd92b28638d72948"
         ),
         .binaryTarget(
             name: "AppKitPlusSwiftUIStatic",
             url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release/releases/download/\(version)/AppKitPlusSwiftUIStatic.xcframework.zip",
-            checksum: "eadd324aa025b03519c4ed29d06b40539d08764c5918bce0ee059def67441e5c"
+            checksum: "591f1025e851ef1358415f60acf573f7157fead1b895e0cc34d1695c164d6c34"
         ),
         .binaryTarget(
             name: "UIKitPlus",
             url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release/releases/download/\(version)/UIKitPlus.xcframework.zip",
-            checksum: "87c3dd8f1cd3987aa272e0686521d4a937aa7ba3bf5c84d06a3289303c36b05b"
+            checksum: "f5f52cff48d2683f893f1c0146c4391cdf404915a8581f9a64ee48032f3e3673"
         ),
     ]
 )
