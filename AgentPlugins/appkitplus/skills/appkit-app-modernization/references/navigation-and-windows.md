@@ -1,7 +1,8 @@
 # Navigation and Windows
 
 A navigation stack with bars, view-controller transitions, a drawer that replaces `NSDrawer`, alerts
-built from actions, open and save panel configurations, and the document launch window.
+built from actions, heads-up bezels, a panel docked to a screen edge, open and save panel configurations,
+and the document launch window.
 
 ## Navigation stack — `NSNavigationController`
 
@@ -448,6 +449,87 @@ symbol a large point size so it reads well on both systems. Objective-C:
 
 **Adopting**: delete the hand-made window, its effect view and mask, the timer and the fade; create an
 `NSBezelAlertPanel` where the message was shown and call `orderFront(nil)`.
+
+## Screen edge panels — `NSScreenEdgePanelController` (0.28.0+)
+
+A panel docked to the left or right edge of a screen, above every window: a slim strip that grows into
+a panel when clicked and shrinks back. Clicks outside the visible glass reach the apps below, and the
+panel takes the keyboard only when the user clicks it, giving it back as it collapses. Liquid Glass from
+macOS 26, a popover-material blur on 14 and 15. You give it two view controllers — the strip's content
+and the panel's — and it owns the window, the glass and the animation between them.
+
+**Replaces**: a borderless, nonactivating `NSPanel` at the floating level built by hand to sit at a
+screen edge — `ignoresMouseEvents` toggled from mouse-moved monitors, a global monitor that collapses it
+on clicks elsewhere, `orderOut` followed by `orderFrontRegardless` to hand the keyboard back, a window
+resized or a glass view morphed between a strip and a sidebar; a status item menu nested several levels
+deep that would be easier to use as a panel that stays open.
+
+```bash
+rg -n -e 'nonactivatingPanel' -e 'NSWindowStyleMaskNonactivatingPanel' -e 'addGlobalMonitorForEvents' \
+      -e 'ignoresMouseEvents *= *(true|false|YES|NO)' -e 'orderFrontRegardless' -e 'canJoinAllSpaces'
+```
+
+```swift
+// Before: a hand-made sidecar window
+let sidecar = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+sidecar.level = .floating
+sidecar.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+sidecar.isOpaque = false
+sidecar.backgroundColor = .clear
+NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { _ in /* toggle ignoresMouseEvents */ }
+NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { _ in /* collapse, give the keyboard back */ }
+
+// After
+let panelController = NSScreenEdgePanelController(
+    collapsedViewController: StripViewController(),
+    expandedViewController: PanelViewController()
+)
+panelController.edge = .left                       // default .right
+panelController.screen = chosenScreen              // nil: the screen with the menu bar
+panelController.showWindow(nil)                    // on screen, collapsed, not key
+
+stripButton.target = panelController
+stripButton.action = #selector(NSScreenEdgePanelController.expand(_:))
+collapseButton.target = panelController
+collapseButton.action = #selector(NSScreenEdgePanelController.collapse(_:))
+```
+
+Each content is sized by its view controller's `preferredContentSize` (its view's `fittingSize` while
+that is zero); set `preferredContentSize` while the panel shows and the glass springs to the new size. A
+panel taller than the screen is clamped and its content scrolls on its own. The controller places each
+content's root view by frame and owns its `hidden` and `alphaValue`: constrain the subviews inside it,
+not the root view to anything outside. The first click on the
+strip or on a button in the panel acts at once, so the content's views need no `acceptsFirstMouse`
+override, and its controls draw as active whether or not the panel is key.
+
+Collapsing on its own: `collapsesOnOutsideClick` (default on — a click in another app or in another of
+your windows), `collapsesOnPointerExit` (default off — a moment after the pointer leaves the expanded
+glass), and Escape that reaches the window. The delegate's
+`screenEdgePanelControllerShouldCollapse(_:)` can refuse any of these; `collapse(_:)`,
+`toggleExpanded(_:)` and `setExpanded(_:animated:)` are your own decision and never ask. Turn both
+switches off for a panel that closes only from its own button.
+
+```swift
+panelController.collapsesOnOutsideClick = false
+panelController.delegate = self
+
+func screenEdgePanelControllerShouldCollapse(_ controller: NSScreenEdgePanelController) -> Bool {
+    !replyField.isEditing
+}
+```
+
+The keyboard stays where the user is: `showWindow(nil)` and expanding never make the panel key, a click
+on it does, and collapsing gives the keyboard back to the app the user was in before the glass has
+finished shrinking. Call `relinquishKeyboardFocus()` to give it back while the panel stays open — after
+an action that takes the user to another app, say. `close()` takes the panel off screen. The delegate
+hears `willExpand` / `didExpand` and `willCollapse` / `didCollapse`. Objective-C:
+`-initWithCollapsedViewController:expandedViewController:`, `-expand:`, `-collapse:`,
+`-toggleExpanded:`, `-setExpanded:animated:`, `-relinquishKeyboardFocus`.
+
+**Adopting**: move the strip's and the panel's views into two view controllers, delete the hand-made
+window, its event monitors, the `ignoresMouseEvents` bookkeeping and the keyboard hand-back, create one
+`NSScreenEdgePanelController`, keep it, and call `showWindow(nil)` where the window was ordered front.
+Persist the chosen screen in the app and set `screen` again when it reconnects.
 
 ## Open and save panels — `NSOpenPanel.Configuration` (0.24.0+)
 

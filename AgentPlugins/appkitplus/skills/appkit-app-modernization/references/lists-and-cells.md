@@ -418,6 +418,151 @@ cell code into one card registration — labels and badges become accessories of
 syncing them with one `NSBoardView`. Delete the hand-written drag methods; keep the model update they made
 in `didReorder`.
 
+## Cover Flow — `NSCoverFlowView`, `NSCoverFlowViewController` (0.28.0+)
+
+OS X Finder's Cover Flow: covers standing on a floor, the selected one facing the viewer and the others turned away
+on both sides, each with its reflection, and the selected cover's title under the floor. Changing the selection turns
+the covers and slides them across with OS X 10.9's curves; the arrow keys, a click, the scroll wheel and a trackpad
+swipe change it. The view draws with Metal. `NSCoverFlowViewController` is Finder's whole Cover Flow view: the covers
+above an outline view, a draggable divider between them, the selection the same in both.
+
+**Replaces**: a SwiftUI `ScrollView` of covers turned with `rotation3DEffect` / `scaleEffect` and mirrored for
+reflections; a carousel of layers transformed with `CATransform3D` by hand; ImageKit's private `IKImageFlowView`
+(an `NSOpenGLView`), and `IKImageBrowserView` used as a cover browser; an `NSSplitView` with a cover view above a
+table or outline view, with selection syncing written both ways.
+
+```bash
+rg -n -e 'IKImageFlowView|imageFlow:|numberOfItemsInImageFlow|IKImageBrowserView' \
+      -e 'rotation3DEffect|CATransform3DRotate' -e '[Cc]over ?[Ff]low|[Cc]arousel'
+```
+
+```swift
+final class AlbumsViewController: NSViewController, NSCoverFlowViewDataSource, NSCoverFlowViewDelegate {
+    private let coverFlowView = NSCoverFlowView()
+    private var albums: [Album] = []
+
+    override func loadView() { view = coverFlowView }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        coverFlowView.dataSource = self                 // weak
+        coverFlowView.delegate = self                   // weak
+        coverFlowView.style = .bluish                   // Finder's background; .solid paints backgroundColor (black)
+        albums = library.albums
+        coverFlowView.reloadData()
+    }
+
+    func numberOfItems(in coverFlowView: NSCoverFlowView) -> Int { albums.count }
+    func coverFlowView(_ coverFlowView: NSCoverFlowView, imageForItemAt index: Int) -> NSImage? { albums[index].artwork }
+    func coverFlowView(_ coverFlowView: NSCoverFlowView, titleForItemAt index: Int) -> String? { albums[index].title }
+    func coverFlowView(_ coverFlowView: NSCoverFlowView, subtitleForItemAt index: Int) -> String? { albums[index].artist }
+
+    func coverFlowView(_ coverFlowView: NSCoverFlowView, didSelectItemAt index: Int) { showDetails(of: albums[index]) }
+    func coverFlowView(_ coverFlowView: NSCoverFlowView, performPrimaryActionForItemAt index: Int) { play(albums[index]) }
+}
+
+coverFlowView.setSelectedIndex(12, animated: true)      // tells the delegate; `selectedIndex = 12` moves at once, silently
+coverFlowView.reloadItems(at: [3])                      // a new image cross-fades in
+let index = coverFlowView.indexOfItem(at: point)        // -1 when no cover is under the point
+```
+
+- **Images**: any `NSImage` — bitmap, PDF, symbol, drawing handler. The view asks only for covers in or near view,
+  draws each at the size its cover has on screen (on a background queue; an image drawn by a handler is drawn on the
+  main thread, so the handler may use main-actor state), and keeps it until `reloadData()` or
+  `reloadItems(at:)`; answer the same until you call one of them. `nil` shows a placeholder.
+- **Selection**: `selectedIndex` is -1 with no covers. `didSelectItemAt` is sent for user changes and
+  `setSelectedIndex(_:animated:)`, not for the property setter or a reload. `coverFlowViewWillStabilize(_:)` and
+  `coverFlowViewDidStabilize(_:)` say when the covers are coming to rest and have.
+- **Dragging out and deleting**: answer `coverFlowView(_:pasteboardWriterForItemAt:)` to let the selected cover be
+  dragged; implement `coverFlowView(_:removeItemsAt:)` for Delete and Backspace, then remove the items and call
+  `reloadData()`.
+- **Look**: `style` (`.solid` with `backgroundColor`, which may be translucent; `.bluish`), `showsSubtitles`
+  (default `true`), `showsResizeHandle` (default `false`) with the delegate's `coverFlowView(_:startResizingWith:)`
+  to resize whatever holds the view. A scroller shows under the title while the system shows scroll bars at all
+  times.
+- **In SwiftUI**: wrap it in an `NSViewRepresentable` and make the coordinator the data source and delegate.
+
+**Finder's layout — `NSCoverFlowViewController`**: subclass it as you would `NSOutlineViewController`. Cover `i` is
+outline row `i`, so expanding an item adds its children to the covers. Implement the outline view's data source and
+delegate (or install an `NSOutlineViewDiffableDataSource` in `viewDidLoad`), then the covers' image and title methods
+for the item at that row. In Swift every one of them is an `override`.
+
+```swift
+final class FolderBrowserViewController: NSCoverFlowViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        splitView.autosaveName = "FolderBrowser"        // keep the divider where the user leaves it
+        // coverFlowView starts Finder-style: .bluish, no subtitles, resize handle shown.
+    }
+
+    override func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { … }
+    override func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { … }
+
+    override func coverFlowView(_ coverFlowView: NSCoverFlowView, imageForItemAt index: Int) -> NSImage? {
+        (outlineView.item(atRow: index) as? FileNode)?.icon           // the same NSImage each time: reloads do not flicker
+    }
+    override func coverFlowView(_ coverFlowView: NSCoverFlowView, titleForItemAt index: Int) -> String? {
+        (outlineView.item(atRow: index) as? FileNode)?.name
+    }
+}
+```
+
+- The covers start 255 pt tall and keep their height while the window grows; the outline view takes the rest.
+- Selecting a row moves the covers; selecting a cover selects that row alone and scrolls it into view.
+- The outline view the controller builds reports its row changes — reloads, inserts, removes, moves, expanding,
+  collapsing, diffable snapshots — and the covers follow on the next turn of the run loop, keeping the images of
+  items still there. With an outline view from a nib, call `reloadCoverFlow()` after changing its rows.
+- An override of `coverFlowView(_:didSelectItemAt:)` or `coverFlowView(_:startResizingWith:)` calls `super` to keep
+  the selection sync and the divider dragging. The controller implements only those two and the two required data
+  source methods: do not call `super` from the title, subtitle, dragging, deleting or stabilizing methods.
+
+Objective-C: `NSCoverFlowViewDataSource` (`-numberOfItemsInCoverFlowView:`, `-coverFlowView:imageForItemAtIndex:`,
+`-coverFlowView:titleForItemAtIndex:`, `-coverFlowView:subtitleForItemAtIndex:`,
+`-coverFlowView:pasteboardWriterForItemAtIndex:`, `-coverFlowView:removeItemsAtIndexes:`),
+`NSCoverFlowViewDelegate` (`-coverFlowView:didSelectItemAtIndex:`, `-coverFlowView:performPrimaryActionForItemAtIndex:`,
+`-coverFlowViewWillStabilize:`, `-coverFlowViewDidStabilize:`, `-coverFlowView:startResizingWithEvent:`);
+`-[NSCoverFlowView setSelectedIndex:animated:]`, `-reloadItemsAtIndexes:`, `-indexOfItemAtPoint:`, `style` with
+`NSCoverFlowViewStyleSolid` / `NSCoverFlowViewStyleBluish`; `NSCoverFlowViewController`'s `coverFlowView`,
+`splitView`, `-reloadCoverFlow`.
+
+```objc
+@interface AlbumsViewController : NSViewController <NSCoverFlowViewDataSource, NSCoverFlowViewDelegate>
+@end
+
+@implementation AlbumsViewController
+
+- (void)loadView {
+    NSCoverFlowView *coverFlowView = [[NSCoverFlowView alloc] initWithFrame:NSZeroRect];
+    coverFlowView.dataSource = self;
+    coverFlowView.delegate = self;
+    coverFlowView.style = NSCoverFlowViewStyleBluish;
+    self.view = coverFlowView;
+}
+
+- (NSInteger)numberOfItemsInCoverFlowView:(NSCoverFlowView *)coverFlowView {
+    return (NSInteger)self.albums.count;
+}
+
+- (nullable NSImage *)coverFlowView:(NSCoverFlowView *)coverFlowView imageForItemAtIndex:(NSInteger)index {
+    return self.albums[(NSUInteger)index].artwork;
+}
+
+- (nullable NSString *)coverFlowView:(NSCoverFlowView *)coverFlowView titleForItemAtIndex:(NSInteger)index {
+    return self.albums[(NSUInteger)index].title;
+}
+
+- (void)coverFlowView:(NSCoverFlowView *)coverFlowView performPrimaryActionForItemAtIndex:(NSInteger)index {
+    [self playAlbum:self.albums[(NSUInteger)index]];
+}
+
+@end
+```
+
+**Adopting**: replace the carousel view and its per-frame transform code with one `NSCoverFlowView`, turn the
+model-to-cover code into the data source's image and title methods, and call `reloadData()` where the carousel was
+rebuilt. For a cover view above a list, subclass `NSCoverFlowViewController`, move the list's data source into it,
+and delete the split view and the selection syncing.
+
 ## List and scroll view controllers — `NSTableViewController` and friends (0.7.0+)
 
 `UITableViewController` and `UICollectionViewController` for AppKit, plus outline and browser

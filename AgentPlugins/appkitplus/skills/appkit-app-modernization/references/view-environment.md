@@ -19,6 +19,7 @@ NSWindow → NSViewController → NSView`, with change callbacks for exactly the
 | `viewDidChangeBackingProperties`, `didChangeScreenNotification`, `maximumFramesPerSecond`, `canRepresent(.p3)`, notch checks | `displayScale`, `displayMaximumFramesPerSecond`, `displayGamut`, `displayHasNotch`, `displayKind`, `displayPointDensity`, `imageDynamicRange` |
 | `didEnterFullScreen` / `didExitFullScreen` notifications, `styleMask.contains(.fullScreen)` | `windowPresentationMode` |
 | `didChangeOcclusionStateNotification` | `windowOcclusionState` |
+| `NSApplication.shouldBeginSuppressingHighDynamicRangeContentNotification` / `…End…`, `applicationShouldSuppressHighDynamicRangeContent`, `isActive` checks around HDR drawing | `hdrHeadroomUsageLimit` — `.active` while HDR content should be held to the standard range (0.28.0+) |
 | walking up `superview` to the enclosing table for `style` / `rowSizeStyle`; `backgroundStyle` / `isEmphasized` overrides in cells and rows | `tableViewStyle`, `tableViewRowSizeStyle`, `tableViewSelectionHighlightStyle`, `backgroundStyle`, `emphasized`, `groupRowStyle` |
 | `userInterfaceLayoutDirection` reads | `layoutDirection` |
 | an "environment" property pushed down a view tree by hand (`isInSidebar`, a density setting) | a custom `NSTraitDefinition` + `traitOverrides` |
@@ -27,7 +28,8 @@ NSWindow → NSViewController → NSView`, with change callbacks for exactly the
 rg -n -e 'viewDidChangeEffectiveAppearance|effectiveAppearance' -e 'accessibilityDisplayOptionsDidChange|accessibilityDisplayShould' \
       -e 'did(Become|Resign)(Key|Main)Notification|isKeyWindow|isMainWindow' \
       -e 'viewDidChangeBackingProperties|didChangeScreen(Parameters)?Notification|maximumFramesPerSecond' \
-      -e 'did(Enter|Exit)FullScreen|didChangeOcclusionState' -e 'effectiveStyle|effectiveRowSizeStyle'
+      -e 'did(Enter|Exit)FullScreen|didChangeOcclusionState' -e 'effectiveStyle|effectiveRowSizeStyle' \
+      -e 'SuppressingHighDynamicRangeContent|applicationShouldSuppressHighDynamicRange'
 ```
 
 ```swift
