@@ -1,6 +1,6 @@
 # Interactions and Controls
 
-Drag and drop, pasteboard values, scroll paging and snapping, deferred menu items, tab bars, closure actions, two-way value bindings,
+Drag and drop, pasteboard values, scroll paging and snapping, infinite canvases, node graphs, deferred menu items, tab bars, closure actions, two-way value bindings,
 button configurations, and a few smaller replacements.
 
 ## Drag and drop — `NSDragInteraction`, `NSDropInteraction`, `NSSpringLoadedInteraction`
@@ -612,6 +612,187 @@ cardRowScrollView.forwardsScrollEventsAtEdges = true   // on the nested scroll v
 Objective-C: `forwardsScrollEventsAtEdges`.
 
 **Adopting**: set it on the nested scroll view and delete the override with its edge checks.
+
+## Infinite canvases — `NSCanvasClipView`, `NSCanvasNavigationInteraction` (0.30.0+)
+
+A design tool's canvas. `NSCanvasClipView` keeps the scroll view away from the edges of its document — near an edge it
+moves the visible area back to the middle of the document without anything moving on screen — and centres a document
+smaller than what it shows. `NSCanvasNavigationInteraction` adds the canvas gestures to any scroll view: hold Space and
+drag, or drag with the middle button, to pan; hold Z and click to zoom in a step, Option-click to zoom out, or drag out
+a rectangle to zoom to it; scroll with Command held to zoom around the pointer. Each works without the other: a node
+editor that only wants a centred document turns `scrollsInfinitely` off, and the interaction works whatever the clip
+view.
+
+**Replaces**: a document view sized "big enough" (100 000 points square) so that scrolling rarely runs out; an
+`NSClipView` subclass that shifts the document's bounds origin back to the middle near an edge, or centres a small
+document in `constrainBoundsRect(_:)`; `keyDown(with:)` / `keyUp(with:)` overrides or a local event monitor watching
+Space or Z; `mouseDown` / `mouseDragged` / `otherMouseDragged` overrides or a pan gesture recognizer moving the clip view
+by `deltaX / magnification`; `NSCursor.openHand.push()`, `disableCursorRects()`; a `scrollWheel(with:)` override calling
+`setMagnification(_:centeredAt:)` while Command is held.
+
+```bash
+rg -n -e 'constrainBoundsRect' -e ':\s*NSClipView\b' -e 'NSCursor\.(openHand|closedHand)' -e 'disableCursorRects' \
+      -e 'setMagnification\(|magnify\(toFit' -e 'otherMouseDragged' -e 'addLocalMonitorForEvents'
+```
+
+```swift
+let scrollView = NSScrollView(frame: frame)
+scrollView.allowsMagnification = true
+scrollView.minMagnification = 0.25
+scrollView.maxMagnification = 8
+scrollView.contentView = NSCanvasClipView(frame: scrollView.contentView.frame)   // before the document view
+let documentSize = NSCanvasClipView.minimumDocumentSize(
+    forInfiniteScrollingWithMinimumMagnification: scrollView.minMagnification)
+scrollView.documentView = CanvasView(frame: NSRect(origin: .zero, size: documentSize))
+
+let navigation = NSCanvasNavigationInteraction()
+scrollView.addInteraction(navigation)
+
+// View menu items: the interaction is not in the responder chain, so it is their target.
+zoomInMenuItem.target = navigation
+zoomInMenuItem.action = #selector(NSCanvasNavigationInteraction.zoomIn(_:))
+```
+
+The document size covers the largest attached screen at the smallest magnification; the clip view never resizes the
+document view itself. To save and restore a scroll position, read the document view's `visibleRect` (or the scroll
+view's `documentVisibleRect`) and call `documentView.scroll(_:)` — the clip view's own bounds origin changes each time
+the canvas recentres, the document's coordinates do not.
+
+Also: `scrollsInfinitely` and `centersDocumentView` on the clip view (both default to `true`); `enabledInputs`
+(`.spaceDrag`, `.middleButtonDrag`, `.zoomKey`, `.commandScrollZoom`, all on by default), `activeInput` (key-value
+observable), `canZoomIn` / `canZoomOut` and `zoomOut(_:)` / `zoomToActualSize(_:)` on the interaction, which validates
+menu items targeting it. Objective-C: `+[NSCanvasClipView minimumDocumentSizeForInfiniteScrollingWithMinimumMagnification:]`,
+`NSCanvasNavigationInputSpaceDrag` and the other `NSCanvasNavigationInput…` values, `zoomIn:`, `zoomOut:`,
+`zoomToActualSize:`.
+
+**Adopting**: set the canvas clip view before the document view and size the document with the class method; delete
+the edge-shifting and centring code, the key and mouse overrides or monitors with their cursor pushes, and the
+Command-scroll override. Turn an input off with `enabledInputs` instead of keeping an override that fights it.
+
+## Control flow graphs — `NSControlFlowGraphView` (0.30.0+)
+
+A disassembler's control flow graph, drawn the way Hopper Disassembler draws one: a function's basic blocks as rounded
+boxes of text, laid out top to bottom in ranks from the entry block, joined by straight-segment arrows — green for the
+taken branch of a conditional, red for the other, blue for everything else, grey dashes for an exception edge — with the
+back edge of a loop leaving the top of its block and entering the bottom of the loop's head. A data source gives the
+blocks and their successors by index, the way a table view's data source gives its rows; the view lays the graph out
+itself (a layered layout in the manner of Graphviz's `dot`), on the main thread or in the background, so there is no
+graph library to link. Edges can carry labels, and a run of a block's text carrying `NSLinkAttributeName` is a link the
+user clicks to follow.
+
+**Replaces**: a WebView or image rendering Graphviz output; a Graphviz, OGDF or ELK dependency driven from the app to
+place nodes; an `NSView` that places block views by hand and draws its own arrows; hand-written rubber-band selection,
+arrow-key navigation between boxes, zoom-dependent level-of-detail drawing, and the hit testing that turns a click
+on a block's text into a jump to the symbol under it.
+
+```bash
+rg -n -e 'gvLayout|agopen|graphviz|\bdot\b.*-T(svg|png|json)' -e 'ELK|OGDF' -e 'basic ?block' -e 'controlFlowGraph|CFG'
+```
+
+```swift
+let scrollView = NSControlFlowGraphView.scrollableControlFlowGraphView()
+let graphView = scrollView.documentView as! NSControlFlowGraphView
+graphView.dataSource = self
+graphView.delegate = self
+graphView.reloadData()
+
+// NSControlFlowGraphViewDataSource
+func numberOfBlocks(in controlFlowGraphView: NSControlFlowGraphView) -> Int { function.blocks.count }
+
+func controlFlowGraphView(_ controlFlowGraphView: NSControlFlowGraphView, contentsOfBlockAt blockIndex: Int) -> NSAttributedString {
+    function.blocks[blockIndex].disassembly   // ranges without a font or colour take the view's font and text colour
+}
+
+func controlFlowGraphView(_ controlFlowGraphView: NSControlFlowGraphView, numberOfSuccessorsOfBlockAt blockIndex: Int) -> Int {
+    function.blocks[blockIndex].successors.count
+}
+
+func controlFlowGraphView(_ controlFlowGraphView: NSControlFlowGraphView, successor successorIndex: Int, ofBlockAt blockIndex: Int) -> Int {
+    function.blocks[blockIndex].successors[successorIndex]   // for a conditional branch: the target first, the fall-through second
+}
+```
+
+Block 0 is the entry block. The view sizes itself to the graph plus a 40-point margin on every `reloadData()`; it is a
+scroll view's document view, like a table view, and `scrollableControlFlowGraphView()` builds one with an
+`NSCanvasClipView` and `NSCanvasNavigationInteraction` attached, so it pans and zooms like a canvas, and scrolls across and up or
+down at once. Zoomed out until a
+character is 3 points wide or less, blocks are drawn as outlines; the view redraws itself whenever the magnification
+changes. Size it only through `reloadData()` — no constraints or autoresizing mask on the view. A click selects a block,
+Shift-click adds one, Option-click toggles one, and dragging out a rectangle on empty space selects the blocks it
+touches; Command-drag on empty space pans. The arrow keys move up or down a rank and along it, Home goes to the entry
+block and End through the exit blocks, and Page Up / Page Down page the scroll view. Assistive apps see a layout area
+whose items are the blocks. For View menu items, send `zoomIn(_:)`, `zoomOut(_:)` and `zoomToActualSize(_:)` to the
+`NSCanvasNavigationInteraction` in the scroll view's `interactions`.
+
+The optional data source methods and the delegate carry what a disassembler knows about its graph:
+
+```swift
+// Edge kinds: an edge into a landing pad is drawn as grey dashes, and laid out like any other edge.
+func controlFlowGraphView(_ controlFlowGraphView: NSControlFlowGraphView, kindOfEdgeToSuccessor successorIndex: Int,
+                          ofBlockAt blockIndex: Int) -> NSControlFlowGraphView.EdgeKind {
+    switch function.blocks[blockIndex].edges[successorIndex].kind {
+    case .exception: .exception
+    case .taken: .trueBranch
+    case .notTaken: .falseBranch
+    default: .unconditional
+    }
+}
+
+// Labels: drawn on the edge's right, halfway down; once any edge has one, every edge spans two ranks to make room.
+func controlFlowGraphView(_ controlFlowGraphView: NSControlFlowGraphView, labelOfEdgeToSuccessor successorIndex: Int,
+                          ofBlockAt blockIndex: Int) -> NSAttributedString? {
+    function.blocks[blockIndex].edges[successorIndex].caseValues.map { NSAttributedString(string: "case \($0)") }
+}
+
+// Back edges: the loops you already found from dominance are the ones drawn upside down.
+func controlFlowGraphView(_ controlFlowGraphView: NSControlFlowGraphView, isBackEdgeToSuccessor successorIndex: Int,
+                          ofBlockAt blockIndex: Int) -> Bool {
+    function.blocks[blockIndex].edges[successorIndex].isBackEdge
+}
+
+// Links: put .link on the call target in the block's text; a click selects the block, then asks the delegate.
+func controlFlowGraphView(_ controlFlowGraphView: NSControlFlowGraphView, clickedOnLink link: Any, at characterIndex: Int,
+                          inBlockAt blockIndex: Int) -> Bool {
+    guard let symbol = link as? String else { return false }   // false: an NSURL link opens with NSWorkspace
+    navigate(toSymbol: symbol)
+    return true
+}
+```
+
+Without `isBackEdgeToSuccessor`, the view finds back edges itself, depth first from block 0; with it, the edges you mark
+are turned round first and any cycle left over — an irreducible loop — is broken the same way. The pointer is the
+pointing hand over a link while text is drawn, a modified click or a drag on a link only selects, and assistive apps see
+each link as a link element they can press. `characterIndex(at:ofBlock:)` gives the character under any point, for a
+context menu or a tooltip of your own.
+
+For a function of any size, load in the background:
+
+```swift
+let finished = await graphView.reloadDataInBackground()   // false when a later reload replaced this one
+```
+
+The data source is still asked on the main thread before the call returns, and `numberOfBlocks` and the selection are the
+new graph's at once; the text is measured and the graph laid out in the background, and the view sets its frame when the
+layout lands. Meanwhile it draws only its background, `rect(ofBlock:)` and `block(at:)` find nothing, and
+`selectBlockIndexes(_:byExtendingSelection:)` and `scrollBlockToVisible(_:)` work — the scroll waits for the layout.
+`reloadDataInBackground(completionHandler:)` is the same with a closure.
+
+Also: `font` (defaults to the user's fixed-pitch font at 11 points; changing it lays the graph out again without asking
+the data source, in the background when the graph came from `reloadDataInBackground()`), `allowsMultipleSelection`,
+`selectedBlockIndexes` / `selectedBlock`, `selectBlockIndexes(_:byExtendingSelection:)`, `selectAll(_:)` / `deselectAll(_:)`,
+`scrollBlockToVisible(_:)`, `rect(ofBlock:)` / `block(at:)`, `clickedBlock` for the view's context menu,
+`controlFlowGraphView(_:colorOfBlockAt:)`, and on the delegate `controlFlowGraphViewSelectionDidChange(_:)` (also posted as
+`NSControlFlowGraphView.selectionDidChangeNotification`) and `controlFlowGraphView(_:didDoubleClickBlockAt:)`.
+Objective-C: `+[NSControlFlowGraphView scrollableControlFlowGraphView]`, `NSControlFlowGraphViewDataSource` /
+`NSControlFlowGraphViewDelegate`, `NSControlFlowGraphEdgeKindTrueBranch` and the other kinds (`…Exception` included),
+`rectOfBlock:`, `blockAtPoint:`, `characterIndexAtPoint:ofBlock:`, `reloadDataInBackgroundWithCompletionHandler:`,
+`controlFlowGraphView:isBackEdgeToSuccessor:ofBlockAtIndex:`, `controlFlowGraphView:labelOfEdgeToSuccessor:ofBlockAtIndex:`,
+`controlFlowGraphView:clickedOnLink:atIndex:inBlockAtIndex:`.
+
+**Adopting**: give the view your function's blocks through the data source and call `reloadData()` whenever they change —
+`reloadDataInBackground()` once a function runs to a thousand blocks or more, since `reloadData()` lays out on the main
+thread; delete the layout dependency, the hand-placed block views, the edge drawing, a block-count limit that held large
+functions back, and the click-to-symbol hit testing.
 
 ## Cursors and hover — `NSCursorInteraction`, `NSHoverAppearanceInteraction` (0.6.0+)
 
@@ -1723,6 +1904,176 @@ for each.
 
 **Replaces**: walking your model to expand the graph's nodes one at a time; an outline view standing
 in for a graph to get Expand All.
+
+## Node graphs — `NSNodeGraphView` (0.30.0+)
+
+An editable node graph. Nodes carry input and output ports, and connections run from an output to an input; the
+user selects nodes by clicking or dragging out a rectangle, drags them around, drags from a port to connect or
+reconnect, deletes, and groups nodes under a comment whose title bar carries them along. Zoomed out below
+`overviewMagnification` (0.5 by default) the graph draws a simplified overview, so a thousand nodes scroll and zoom
+smoothly. The graph draws each node itself — title bar, icon, port rows and dots — and shows a view of yours inside
+it when you give one. It scrolls on an `NSCanvasClipView` and pans and zooms with an `NSCanvasNavigationInteraction`
+(see Infinite canvases above), and gives VoiceOver every node and port. For a read-only graph of references laid out
+for you, use `NSObjectGridGraph` instead.
+
+You describe the whole graph with a snapshot keyed by identifier, and the graph reports back in two ways. A
+**gesture edit** — moving nodes or comments, resizing a comment, connecting or reconnecting, renaming a comment — is
+already shown when the delegate hears of it, once per gesture: record it in your model and register one undo. A
+**command** — Delete, the primary action (double-click or Return), a double-click on the background, a new
+connection released over empty space — changes nothing in the view: change your model, then apply a new snapshot.
+
+**Replaces**: an `NSView` subclass per node with a view per port dot and a text field per label; connections drawn
+with `CAShapeLayer` or `NSBezierPath` and recomputed whenever a node moves; `mouseDown` / `mouseDragged` overrides for
+moving nodes, dragging wires out of ports and rubber-band selection; hand-written hit testing against port rectangles;
+a huge document view with hand-written zoom; a web view running a JavaScript node editor.
+
+```bash
+rg -n -e 'CAShapeLayer' -e 'class \w*(Node|Patch|Port|Wire|Connection)\w*View' -e 'rubberBand|rubber_band' \
+      -e 'mouseDragged' -e 'NSBezierPath\(\).*curve'
+```
+
+```swift
+import AppKit
+import AppKitPlus
+
+final class ShaderGraphViewController: NSViewController, NSNodeGraphViewDelegate {
+    private let graphView = NSNodeGraphView()
+    private var graph: ShaderGraph   // your model: nodes, positions, connections
+
+    init(graph: ShaderGraph) {
+        self.graph = graph
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        graphView.delegate = self
+        graphView.setAccessibilityLabel("Shader graph")
+        // Make a registration once and keep it: a registration made inside the provider reuses nothing.
+        let registration = NSNodeGraphView.NodeRegistration<NSNodeGraphNodeView> { [weak self] nodeView, identifier in
+            guard let node = self?.graph.node(identifier) else { return }
+            nodeView.title = node.title
+            nodeView.image = NSImage(systemSymbolName: node.symbolName, accessibilityDescription: nil)
+            for port in node.inputs + node.outputs {
+                nodeView.setTitle(port.title, forPortWithIdentifier: port.identifier)
+                nodeView.setColor(port.valueType.color, forPortWithIdentifier: port.identifier)
+            }
+            nodeView.contentView = node.makeEditorView()   // optional: a slider, a colour well, a preview
+        }
+        graphView.nodeProvider = { graphView, identifier in
+            graphView.dequeueConfiguredReusableNode(using: registration, for: identifier)
+        }
+        view = graphView
+        graphView.apply(graph.snapshot, animatingDifferences: false)
+    }
+
+    // Gesture edits: the view already shows them. Record them and register one undo.
+    func nodeGraphView(_ graphView: NSNodeGraphView, didMoveNodesWithIdentifiers nodeIdentifiers: [NSNodeGraphView.NodeIdentifier],
+                       commentIdentifiers: [NSNodeGraphView.CommentIdentifier]) {
+        commitEdit(named: "Move") { graph in
+            for identifier in nodeIdentifiers {
+                graph.setPosition(graphView.positionOfNode(withIdentifier: identifier), ofNode: identifier)
+            }
+            for identifier in commentIdentifiers {
+                graph.setFrame(graphView.frameOfComment(withIdentifier: identifier), ofComment: identifier)
+            }
+        }
+    }
+
+    func nodeGraphView(_ graphView: NSNodeGraphView, didChangeConnectionsByAdding addedConnections: [NSNodeGraphConnection],
+                       removing removedConnections: [NSNodeGraphConnection]) {
+        commitEdit(named: addedConnections.isEmpty ? "Disconnect" : "Connect") { graph in
+            graph.deleteConnections(removedConnections)
+            graph.addConnections(addedConnections)
+        }
+    }
+
+    func nodeGraphView(_ graphView: NSNodeGraphView, canConnect outputPort: NSNodeGraphPort, to inputPort: NSNodeGraphPort) -> Bool {
+        graph.valueType(of: outputPort) == graph.valueType(of: inputPort)
+    }
+
+    // Commands: the view changed nothing. Change the model, then apply the new snapshot.
+    func nodeGraphView(_ graphView: NSNodeGraphView, didRequestDeletionOfNodes nodeIdentifiers: [NSNodeGraphView.NodeIdentifier],
+                       comments commentIdentifiers: [NSNodeGraphView.CommentIdentifier], connections: [NSNodeGraphConnection]) {
+        commitEdit(named: "Delete", appliesSnapshot: true) { graph in
+            graph.deleteConnections(connections)
+            graph.deleteComments(commentIdentifiers)
+            graph.deleteNodes(nodeIdentifiers)
+        }
+    }
+
+    private func commitEdit(named name: String, appliesSnapshot: Bool = false, _ change: (inout ShaderGraph) -> Void) {
+        let previousGraph = graph
+        change(&graph)
+        if appliesSnapshot { graphView.apply(graph.snapshot) }
+        registerUndo(restoring: previousGraph, named: name)
+    }
+
+    private func registerUndo(restoring previousGraph: ShaderGraph, named name: String) {
+        undoManager?.registerUndo(withTarget: self) { controller in
+            let replacedGraph = controller.graph
+            controller.graph = previousGraph
+            controller.graphView.apply(previousGraph.snapshot)
+            controller.registerUndo(restoring: replacedGraph, named: name)   // redo
+        }
+        undoManager?.setActionName(name)
+    }
+}
+
+extension ShaderGraph {
+    // NSNodeGraphView.NodeIdentifier, PortIdentifier and CommentIdentifier wrap strings: NodeIdentifier(uuid.uuidString).
+    var snapshot: NSNodeGraphSnapshot {
+        var snapshot = NSNodeGraphSnapshot()
+        for node in nodes {
+            snapshot.appendNode(node.identifier, at: node.position,
+                                inputs: node.inputs.map(\.identifier), outputs: node.outputs.map(\.identifier))
+        }
+        snapshot.addConnections(wires.map { wire in
+            NSNodeGraphConnection(from: .output(wire.sourcePort, of: wire.sourceNode),
+                                  to: .input(wire.destinationPort, of: wire.destinationNode))
+        })
+        snapshot.appendComments(comments)   // NSNodeGraphComment(identifier:frame:title:color:)
+        return snapshot
+    }
+}
+```
+
+Points, frames and positions are in graph coordinates: those of `graphView.canvasView`, flipped, with a node's
+position at the top-left corner of its frame. Convert with `convert(_:from:)` against `canvasView`, and anchor a
+popover — a node picker opened from `nodeGraphView(_:connectionFrom:didEndAt:)`, say — to it. Applying a snapshot
+compares it with the one shown by identifier: a node whose position alone changed moves without being configured
+again; call `reconfigureNodes(_:)` on the snapshot to run the registration's handler again when a node's look
+changes. A snapshot that names a missing node or port raises (in Swift, a precondition failure) and applies nothing.
+
+The selection is the view's, not the snapshot's: `selectedNodeIdentifiers`, `selectedCommentIdentifiers` and
+`selectedConnections` are settable, and `nodeGraphViewSelectionDidChange(_:)` reports every change. The context menu
+methods — `menuForNodeWithIdentifier`, `menuFor` a connection, `menuForCommentWithIdentifier`, `menuForBackgroundAt` —
+are asked on a secondary click; the graph selects what was clicked before the menu's items are validated, so a Delete
+item aimed at the first responder (`#selector(NSNodeGraphView.delete(_:))`) deletes it. `isEditable = false` turns
+off every edit and Delete but keeps selection, navigation, menus, the primary action and background double-clicks.
+
+Also: `connectionStyle` (`.curved` or `.straight`), `gridSize` (no snapping by default),
+`allowsMultipleConnectionsPerInput` (by default a new connection replaces the input's old one, reported in the same
+callback), `overviewMagnification` and key-value observable `showingOverview`, `magnification` with its limits,
+`zoomToFit(_:)`, `zoomToFitNodes(withIdentifiers:animated:)`, `scrollToNodes(withIdentifiers:animated:)`,
+`location(of:)` for a port, `nodeIdentifier(at:)`, and the delegate's `colorFor` a connection. Space-drag,
+middle-button drag, Z and Command-scroll come from `navigationInteraction`; turn one off with its `enabledInputs`.
+A node view keeps no state of its own between uses — the graph reuses node views as they scroll in and out, so keep
+values in your model and set them in the handler; the content view leaves and rejoins the window as that happens.
+Subclass `NSNodeGraphNodeView` and override `draw(_:)` to draw nodes differently; the overview uses the standard
+drawing.
+
+Objective-C: `+[NSNodeGraphNodeRegistration registrationWithNodeClass:configurationHandler:]`,
+`-dequeueConfiguredReusableNodeWithRegistration:forNodeIdentifier:`, `-applySnapshot:animatingDifferences:`,
+`-appendNodeWithIdentifier:position:inputPortIdentifiers:outputPortIdentifiers:`,
+`+[NSNodeGraphPort outputPortWithIdentifier:ofNodeWithIdentifier:]`, `-[NSNodeGraphConnection initWithSourcePort:destinationPort:]`,
+`-nodeGraphView:didChangeConnectionsByAdding:removing:`, `-nodeGraphView:canConnectPort:toPort:`,
+`-nodeGraphView:didRequestDeletionOfNodes:comments:connections:`.
+
+**Adopting**: keep your model and give each node, port and comment a stable string identifier; build a snapshot from
+the model and apply it after every change you make yourself. Delete the node and port views, the connection layers,
+the mouse overrides, the hit testing, the rubber band and the zoom code; move undo registration into the delegate's
+gesture-edit callbacks, and point the Delete menu item at the first responder.
 
 ## Closure actions — `NSAction`
 

@@ -1,6 +1,6 @@
 ---
 name: appkit-app-modernization
-description: Use when writing, reviewing or migrating AppKit UI code in a project that depends on AppKitPlus (`import AppKitPlus`, AppKitPlus-Release) — use its API instead of hand-rolling, and inventory legacy code for migration. Covers NSOutlineViewDiffableDataSource, NSTableViewDiffableReorderableDataSource, NSBrowserDiffableDataSource, NSBoardView, NSCoverFlowView, cell registrations, NSListContentConfiguration, NSBackgroundConfiguration, NSViewAccessory, NSAction/NSAlertAction, NSButton.Configuration, NSView.animate, NSTraitCollection, NSLayerBackedView/NSShape, NSStructuredLayoutView, NSContentUnavailableConfiguration, NSTableViewController, NSConfigurableTableHeaderView, NSHostingConfiguration, updateProperties, bind(_:from:to:), NSGraphicsImageRenderer, NSEffectView, NSNavigationController, NSScreenEdgePanelController, drag/drop, NSCursorInteraction, NSFindInteraction, NSScrollBehavior, NSAccessoryMenuItem, NSPopUpPathControl, NSTabBar, NSOpenPanel.Configuration, NSFilterSearchField/TokenField/ControlBar.
+description: Use when writing, reviewing or migrating AppKit UI code in a project that depends on AppKitPlus (`import AppKitPlus`, AppKitPlus-Release) — use its API instead of hand-rolling, and inventory legacy code for migration. Covers NSOutlineViewDiffableDataSource, NSTableViewDiffableReorderableDataSource, NSBrowserDiffableDataSource, NSBoardView, NSCoverFlowView, NSNodeGraphView, cell registrations, NSListContentConfiguration, NSBackgroundConfiguration, NSViewAccessory, NSAction, NSButton.Configuration, NSView.animate, NSTraitCollection, NSLayerBackedView/NSShape, NSStructuredLayoutView, NSContentUnavailableConfiguration, NSTableViewController, NSConfigurableTableHeaderView, NSHostingConfiguration, updateProperties, bind(_:from:to:), NSGraphicsImageRenderer, NSEffectView, NSNavigationController, NSScreenEdgePanelController, drag/drop, NSCursorInteraction, NSFindInteraction, NSCanvasClipView/NavigationInteraction, NSControlFlowGraphView, NSPopUpPathControl, NSTabBar, NSFilterSearchField/TokenField/ControlBar.
 ---
 
 # Modernising an AppKit App with AppKitPlus
@@ -29,7 +29,7 @@ The version is the `AppKitPlus-Release` pin in `Package.resolved`. New dependenc
 release, which is the release this skill describes:
 
 ```swift
-.package(url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release", from: "0.29.0")
+.package(url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release", from: "0.30.0")
 // target dependency: .product(name: "AppKitPlus", package: "AppKitPlus-Release")
 ```
 
@@ -128,6 +128,7 @@ rg -n -e 'NSOutlineViewDataSource|NSTableViewDataSource|NSBrowserDelegate|NSTree
       -e 'addCursorRect|resetCursorRects|NSTrackingArea\(|updateTrackingAreas' \
       -e '\.action\s*=\s*#selector|\.bezelStyle\s*=|setButtonType\(' \
       -e 'documentView\s*=|NSScrollView\(\)|NSTableColumn\(identifier:|outlineTableColumn\s*=' \
+      -e 'constrainBoundsRect|setMagnification\(|otherMouseDragged|openHand|closedHand' \
       -e 'NSTableHeaderCell|NSTableHeaderView|headerView\?*\.frame' \
       -e 'resizeSubviews\(withOldSize:|resizeSubviewsWithOldSize:|preferredMaxLayoutWidth'
 ```
@@ -198,6 +199,8 @@ rg -n -e 'NSOutlineViewDataSource|NSTableViewDataSource|NSBrowserDelegate|NSTree
 | hover highlights on a hand-made `NSTrackingArea` — `mouseEntered` / `mouseExited` plus `updateTrackingAreas` | `NSHoverAppearanceInteraction` (0.6.0+) | interactions-and-controls |
 | snapping driven by `momentumPhase` or `didEndLiveScrollNotification` | `NSScrollBehaviorInteraction` + `NSScrollBehavior` | interactions-and-controls |
 | a nested `NSScrollView` whose `scrollWheel(with:)` hands the event to `nextResponder` or `enclosingScrollView` when it cannot scroll; an outer scroll view overriding `wantsForwardedScrollEvents(for:)` so the nested one gives scrolls up | `NSScrollView.forwardsScrollEventsAtEdges` (0.22.0+) | interactions-and-controls |
+| a canvas, diagram or node editor in an `NSScrollView` with a huge fixed document so scrolling rarely meets an edge; an `NSClipView` subclass that shifts the document back to the middle near an edge or centres a small one in `constrainBoundsRect(_:)`; `keyDown` / `mouseDown` overrides, gesture recognizers or event monitors for Space-drag and middle-button panning, Z-key zoom or Command-scroll zoom, with hand-pushed hand cursors | `NSCanvasClipView` as the scroll view's `contentView`; `NSCanvasNavigationInteraction` added to the scroll view, its `zoomIn(_:)` / `zoomOut(_:)` / `zoomToActualSize(_:)` as menu actions (0.30.0+) | interactions-and-controls |
+| a disassembler's control flow graph: Graphviz `dot` output shown as SVG, PNG or in a web view; a Graphviz, OGDF or ELK dependency placing basic blocks; block views placed by hand with arrows drawn between them; hand-written rubber-band selection or arrow-key moves between boxes; a block limit that keeps large functions from being laid out on the main thread | `NSControlFlowGraphView`, given blocks and successors by a data source, in `scrollableControlFlowGraphView()`; `reloadDataInBackground()` for large functions (0.30.0+) | interactions-and-controls |
 | async menu loading in `menuNeedsUpdate` with a "Loading…" item | `NSDeferredMenuItem` (macOS 14) | interactions-and-controls |
 | an `NSMenuItem.view` that redraws the item's title, check mark and highlight by hand to put a switch, slider, lock, badge or colour row beside them; `mouseUp` in a menu item's view calling `performActionForItem(at:)` and `cancelTracking()` | `NSAccessoryMenuItem` with `accessories` (0.20.0+) | interactions-and-controls |
 | a search field put into an `NSMenu`, or key handling that hides menu items as the user types (`menuHasKeyEquivalent`, Carbon menu events, a `DVTFilteringMenu`-style subclass) | `NSMenu.filtersItemsWhileTyping` (0.16.0+, macOS 15) | interactions-and-controls |
@@ -215,6 +218,7 @@ rg -n -e 'NSOutlineViewDataSource|NSTableViewDataSource|NSBrowserDelegate|NSTree
 | an `NSButton` laid over a text field; an `NSTextFieldCell` subclass shrinking its text rect to make room for an image | `NSButtonTextField` (0.22.0+) | interactions-and-controls |
 | an `NSTextField` with an `NSStepper` beside it for one number; a `mouseDragged` override or pan recognizer changing a number while dragging over a label; a number formatter that evaluates typed arithmetic | `NSStepperTextField` (0.22.0+) | interactions-and-controls |
 | `target = self` / `action = #selector(…)` per control; closure trampolines | `NSAction` (`addAction`, `primaryAction`) | interactions-and-controls |
+| a node editor built by hand — node views with port dots in an `NSScrollView`, connections drawn with `CAShapeLayer` or `NSBezierPath`, `mouseDown` / `mouseDragged` overrides for moving nodes, wiring ports and rubber-band selection, a text field per port label; a shader, automation or audio graph editor | `NSNodeGraphView` with an `NSNodeGraphSnapshot`, `NSNodeGraphView.NodeRegistration` and `NSNodeGraphViewDelegate` (0.30.0+) | interactions-and-controls |
 | a graph of objects and their references drawn by hand — a custom view laying nodes out in columns with `CAShapeLayer` arrows; a web view running a JavaScript graph library | `NSObjectGridGraph`, the graph view of Xcode's Debug Memory Graph (0.15.0+) | interactions-and-controls |
 | an `NSObjectGridGraph` whose scrolling is rewritten by a `scrollWheel` override or an event monitor; zoom commands sent to it from hidden menu items or a `keyDown` override | `NSObjectGridGraph.interactionConfiguration`, `zoomToFit()`, `returnToHomePivot()` (0.16.0+) | interactions-and-controls |
 | a graph or dependency tree drawn top to bottom by hand — a rotated graph view, an org chart view | `NSObjectGridGraph` with `layoutOrientation = .vertical` (0.17.0+) | interactions-and-controls |
