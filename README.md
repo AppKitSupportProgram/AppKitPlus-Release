@@ -53,7 +53,7 @@ instead, set it to **Embed & Sign** in your target's *Frameworks, Libraries, and
 
 ## Agent Plugin
 
-The `appkitplus` plugin gives Claude Code and Codex the `appkit-app-modernization` skill, which
+The `appkitplus` plugin gives Claude Code, Codex and Antigravity the `appkit-app-modernization` skill, which
 writes and migrates AppKit code to use AppKitPlus. The plugin's version is the release it
 describes.
 
@@ -71,11 +71,18 @@ codex plugin marketplace add AppKitSupportProgram/AppKitPlus-Release
 codex plugin add appkitplus@appkitplus
 ```
 
+Antigravity:
+
+```bash
+agy plugin install https://github.com/AppKitSupportProgram/AppKitPlus-Release/tree/main/AgentPlugins/appkitplus
+```
+
 To update after a release:
 
 ```bash
 claude plugin marketplace update appkitplus && claude plugin update appkitplus@appkitplus
 codex plugin marketplace upgrade appkitplus
+agy plugin install https://github.com/AppKitSupportProgram/AppKitPlus-Release/tree/main/AgentPlugins/appkitplus
 ```
 
 ## What's included
