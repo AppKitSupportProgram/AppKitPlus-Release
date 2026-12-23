@@ -1,6 +1,6 @@
 # Interactions and Controls
 
-Drag and drop, pasteboard values, scroll paging and snapping, infinite canvases, node graphs, deferred menu items, tab bars, closure actions, two-way value bindings,
+Drag and drop, pasteboard values, scroll paging and snapping, marks in the scroller, infinite canvases, node graphs, dependency maps, deferred menu items, control bars, tab bars, closure actions, two-way value bindings,
 button configurations, and a few smaller replacements.
 
 ## Drag and drop — `NSDragInteraction`, `NSDropInteraction`, `NSSpringLoadedInteraction`
@@ -613,6 +613,52 @@ Objective-C: `forwardsScrollEventsAtEdges`.
 
 **Adopting**: set it on the nested scroll view and delete the override with its edge checks.
 
+## Marks in the scroller — `NSMarkedScroller` (0.31.0+)
+
+The scroller of Xcode's source editor: a vertical scroller with coloured marks in its track, showing where
+in the document the errors, warnings and changes are. The mark nearest the pointer grows and the others
+dim; clicking one hands its tag to the delegate instead of paging. The marks of an overlay scroller come,
+go and widen with its knob, and the knob is the system's own, glass included.
+
+**Replaces**: an `NSScroller` subclass drawing lines in `drawKnobSlot(in:highlight:)` or
+`draw(_:)`; a strip view laid beside or over the vertical scroller to show problems, search matches or
+changed lines; a `mouseDown(with:)` override comparing the click with positions it drew.
+
+```bash
+rg -n -e ': NSScroller\b' -e 'drawKnobSlot' -e 'isCompatibleWithOverlayScrollers' -e 'rect\(for: \.knobSlot\)' -e 'rectForPart:'
+```
+
+```swift
+let scroller = NSMarkedScroller()
+scroller.delegate = self
+scrollView.verticalScroller = scroller
+scrollView.hasVerticalScroller = true
+
+// A location is a fraction of the document's height, 0 at the top. Issues and changes are refreshed apart.
+scroller.removeNormalMarks()
+for issue in issues {
+    scroller.addMark(atLocation: issue.fractionOfDocument, tag: issue.lineNumber, type: .error)
+}
+scroller.removeDiffMarks()
+for change in changes {
+    scroller.addMark(atLocation: change.fractionOfDocument, tag: change.lineNumber, type: .diff)
+}
+
+func markedScroller(_ scroller: NSMarkedScroller, didClickMarkWithTag tag: Int) {
+    scrollToLine(tag)
+}
+```
+
+The types, from the one drawn at the bottom to the one drawn on top: `.accent`, `.diff`, `.diffConflict`,
+`.analyzer`, `.warning`, `.runtimeIssue`, `.error`, `.highlight`. Each has a default colour;
+`setColor(_:for:)` changes it and `nil` brings it back. Objective-C: `addMarkAtLocation:tag:type:`,
+`addMarkAtLocation:type:`, `removeNormalMarks`, `removeDiffMarks`, `setColor:forMarkType:`,
+`-[NSMarkedScrollerDelegate markedScroller:didClickMarkWithTag:]`.
+
+**Adopting**: give the scroll view an `NSMarkedScroller`, delete the drawing and the hit testing, and add
+the marks again wherever the document's length changes. A subclass overrides
+`isCompatibleWithOverlayScrollers` to return `true`, as any `NSScroller` subclass does.
+
 ## Infinite canvases — `NSCanvasClipView`, `NSCanvasNavigationInteraction` (0.30.0+)
 
 A design tool's canvas. `NSCanvasClipView` keeps the scroll view away from the edges of its document — near an edge it
@@ -683,7 +729,8 @@ user clicks to follow.
 **Replaces**: a WebView or image rendering Graphviz output; a Graphviz, OGDF or ELK dependency driven from the app to
 place nodes; an `NSView` that places block views by hand and draws its own arrows; hand-written rubber-band selection,
 arrow-key navigation between boxes, zoom-dependent level-of-detail drawing, and the hit testing that turns a click
-on a block's text into a jump to the symbol under it.
+on a block's text into a jump to the symbol under it; and (0.31.0+) token highlighting done by recolouring the
+text and reloading, names shortened to keep blocks narrow, a fixed minimum magnification, and hit testing on edges.
 
 ```bash
 rg -n -e 'gvLayout|agopen|graphviz|\bdot\b.*-T(svg|png|json)' -e 'ELK|OGDF' -e 'basic ?block' -e 'controlFlowGraph|CFG'
@@ -722,7 +769,8 @@ Shift-click adds one, Option-click toggles one, and dragging out a rectangle on 
 touches; Command-drag on empty space pans. The arrow keys move up or down a rank and along it, Home goes to the entry
 block and End through the exit blocks, and Page Up / Page Down page the scroll view. Assistive apps see a layout area
 whose items are the blocks. For View menu items, send `zoomIn(_:)`, `zoomOut(_:)` and `zoomToActualSize(_:)` to the
-`NSCanvasNavigationInteraction` in the scroll view's `interactions`.
+`NSCanvasNavigationInteraction` in the scroll view's `interactions`, and `zoomToFit(_:)` (0.31.0+) to the graph
+view.
 
 The optional data source methods and the delegate carry what a disassembler knows about its graph:
 
@@ -777,6 +825,34 @@ layout lands. Meanwhile it draws only its background, `rect(ofBlock:)` and `bloc
 `selectBlockIndexes(_:byExtendingSelection:)` and `scrollBlockToVisible(_:)` work — the scroll waits for the layout.
 `reloadDataInBackground(completionHandler:)` is the same with a closure.
 
+Four aids for reading a large graph, as Hopper Disassembler has them (0.31.0+):
+
+```swift
+// Highlighting: put an attribute on every register, address and number whose value names it; a click on a token
+// highlights every run with an equal value in every block. Give x8 and w8 one value and they highlight together.
+graphView.highlightingAttributeName = .disassemblyToken
+graphView.highlightedAttributeValue = selectedToken   // set it to follow a selection elsewhere; key-value observable
+
+// Block width: a block wider than this, padding included, is narrowed and its lines are cut off at the right.
+graphView.maximumBlockWidth = 640   // points; 0, the default, for no limit
+
+// Edges: the one at a point, and the one the mouse moves over, as the block it leaves and its successor index.
+func controlFlowGraphView(_ controlFlowGraphView: NSControlFlowGraphView, mouseDidMoveOverEdge edge: NSControlFlowGraphView.Edge) {
+    guard edge.blockIndex >= 0 else { return previewPopover.close() }   // both fields are -1 off every edge
+    showPreview(of: function.blocks[edge.blockIndex].successors[edge.successorIndex])
+}
+```
+
+The highlight is drawn under the text, on screen only and while text is drawn; changing it redraws without laying the
+graph out again, so it costs nothing on a large function. A click in a block sets `highlightedAttributeValue` from the
+character under it, `nil` where there is none. A cut-off character cannot be clicked or highlighted, and a block's
+accessibility label is still its whole text. `edge(at:)` finds an edge within 8 points of a point on screen, at any
+magnification; the edge under the mouse is drawn thicker while the window is key, and a click on it selects the block
+at its far end and scrolls to it. `zoomToFit(_:)` shows the whole graph, never above its actual size, animated.
+`scrollableControlFlowGraphView()` turns on `fitsGraphAtMinimumMagnification`, so zooming out stops where the whole graph
+fits — at 1 for a graph that fits at its actual size; turn it off and set `minMagnification` for a fixed minimum, and
+lower the minimum that way before setting a `maxMagnification` below 1.
+
 Also: `font` (defaults to the user's fixed-pitch font at 11 points; changing it lays the graph out again without asking
 the data source, in the background when the graph came from `reloadDataInBackground()`), `allowsMultipleSelection`,
 `selectedBlockIndexes` / `selectedBlock`, `selectBlockIndexes(_:byExtendingSelection:)`, `selectAll(_:)` / `deselectAll(_:)`,
@@ -787,12 +863,16 @@ Objective-C: `+[NSControlFlowGraphView scrollableControlFlowGraphView]`, `NSCont
 `NSControlFlowGraphViewDelegate`, `NSControlFlowGraphEdgeKindTrueBranch` and the other kinds (`…Exception` included),
 `rectOfBlock:`, `blockAtPoint:`, `characterIndexAtPoint:ofBlock:`, `reloadDataInBackgroundWithCompletionHandler:`,
 `controlFlowGraphView:isBackEdgeToSuccessor:ofBlockAtIndex:`, `controlFlowGraphView:labelOfEdgeToSuccessor:ofBlockAtIndex:`,
-`controlFlowGraphView:clickedOnLink:atIndex:inBlockAtIndex:`.
+`controlFlowGraphView:clickedOnLink:atIndex:inBlockAtIndex:`; and (0.31.0+) `highlightingAttributeName`,
+`highlightedAttributeValue`, `maximumBlockWidth`, `fitsGraphAtMinimumMagnification`, `zoomToFit:`, `edgeAtPoint:`
+returning an `NSControlFlowGraphEdge`, `controlFlowGraphView:mouseDidMoveOverEdge:`.
 
 **Adopting**: give the view your function's blocks through the data source and call `reloadData()` whenever they change —
 `reloadDataInBackground()` once a function runs to a thousand blocks or more, since `reloadData()` lays out on the main
 thread; delete the layout dependency, the hand-placed block views, the edge drawing, a block-count limit that held large
-functions back, and the click-to-symbol hit testing.
+functions back, and the click-to-symbol hit testing. Put the attribute your tokens already carry in
+`highlightingAttributeName` instead of recolouring and reloading, give full names and a `maximumBlockWidth` instead of
+shortening them, and drive edge previews from `controlFlowGraphView(_:mouseDidMoveOverEdge:)`.
 
 ## Cursors and hover — `NSCursorInteraction`, `NSHoverAppearanceInteraction` (0.6.0+)
 
@@ -1347,6 +1427,70 @@ the field; move each menu button's menu, or each plain button's target and actio
 `NSFilterControlBarItem`, and buttons that shared one piece of glass into an `NSFilterControlBarItemGroup`.
 A pull-down `NSPopUpButton`'s menu already starts with its face; a menu popped up by hand needs one put in
 front.
+
+## Control bars — `NSControlBar` (0.31.0+)
+
+A row of controls like the bars above and below Xcode's editor: groups of items at the leading and the trailing
+edge, with a separator between two groups. An item can take the room the others leave, and when the bar gets too
+narrow the trailing items are hidden from the middle outwards. Use it for the controls of an editor or a document
+pane; for the bar under a list — one filter field across the middle, buttons beside it, glass from
+macOS 27 — use `NSFilterControlBar` above.
+
+**Replaces**: a hand-built strip of buttons, labels and fields above or below an editor — an `NSStackView` with
+separator boxes between its gravity areas, `setVisibilityPriority(_:for:)` or a width check in `layout()` that hides
+controls in a narrow window, separators shown and hidden along with their neighbours.
+
+```bash
+rg -n -e 'setVisibilityPriority' -e 'boxType = \.separator' -e 'addView\(.*in: \.(leading|trailing)\)'
+```
+
+```swift
+let controlBar = NSControlBar(frame: .zero)
+
+let splitButton = NSButton(image: splitImage, target: self, action: #selector(splitEditor(_:)))
+splitButton.isBordered = false                            // a fixed item keeps its view's size; Xcode's:
+splitButton.setFrameSize(NSSize(width: 30, height: controlBar.intrinsicContentSize.height))
+let splitItem = NSControlBarItem(view: splitButton)
+
+let pathItem = NSControlBarItem(view: pathControl)        // an NSPopUpPathControl, a label, …
+pathItem.widthMode = .fitting                             // its content's width, or the room left when that is less
+
+let filterItem = NSControlBarItem(view: filterField)
+filterItem.widthMode = .filling                           // the room left …
+filterItem.minimumWidth = 60                              // … hidden below this
+filterItem.maximumWidth = 180
+
+controlBar.leadingItemGroups = [[relatedItem], [backItem, forwardItem, pathItem]]
+controlBar.trailingItemGroups = [[filterItem], [splitItem, minimapItem]]
+controlBar.setAccessibilityLabel("Editor Bar")
+controlBar.translatesAutoresizingMaskIntoConstraints = false
+container.addSubview(controlBar)
+NSLayoutConstraint.activate([                             // the height is the bar's own
+    controlBar.leadingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.leadingAnchor),
+    controlBar.trailingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.trailingAnchor),
+    controlBar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+])
+
+minimapItem.isHidden = true                               // the others close up
+```
+
+Groups and their items are listed in visual order: the first leading group is at the leading edge, the last trailing
+group at the trailing one, and a right-to-left layout mirrors the bar. The items that fit or fill give way first,
+from their width down to `minimumWidth`; then the trailing ones of a fixed width are hidden, the farthest from the edge
+first. The leading ones of a fixed width always stay, so put the controls that must be reachable there. Set the size of
+a fixed item's view before the item goes on the bar; a view laid out by constraints goes into an
+`NSStructuredLayoutAutolayoutWrapperView`. Hide an item with its own `isHidden`, not its view's. `leadingMargin` and
+`trailingMargin` keep room beside one item, `separatorMargin` beside every separator, and `contentInsets` at the bar's
+edges. A label that fits is measured again when its text changes, and setting new groups leaves the views of the items
+that stay in place, focus included. The intrinsic height is 36 points in the macOS 26 design and 27 before it; on
+macOS 26 and later the items keep clear of the window's rounded corners. The bar draws no background: put it over the
+view that has one.
+Objective-C: `-[NSControlBarItem initWithView:]`, `NSControlBarItemWidthModeFitting` / `NSControlBarItemWidthModeFilling`,
+`controlBar.leadingItemGroups = @[@[relatedItem], @[backItem, forwardItem, pathItem]];`.
+
+**Adopting**: delete the stack view, its separator boxes and the code that hides controls as the window narrows; wrap
+each control in an `NSControlBarItem`, keeping its target and action, and set what the user can turn off through the
+item's `isHidden`.
 
 ## Tab bars — `NSTabBar` (0.25.0+)
 
@@ -2052,7 +2196,7 @@ are asked on a secondary click; the graph selects what was clicked before the me
 item aimed at the first responder (`#selector(NSNodeGraphView.delete(_:))`) deletes it. `isEditable = false` turns
 off every edit and Delete but keeps selection, navigation, menus, the primary action and background double-clicks.
 
-Also: `connectionStyle` (`.curved` or `.straight`), `gridSize` (no snapping by default),
+Also: `connectionStyle` (`.curved` or `.straight`; `.orthogonal` is below), `gridSize` (no snapping by default),
 `allowsMultipleConnectionsPerInput` (by default a new connection replaces the input's old one, reported in the same
 callback), `overviewMagnification` and key-value observable `showingOverview`, `magnification` with its limits,
 `zoomToFit(_:)`, `zoomToFitNodes(withIdentifiers:animated:)`, `scrollToNodes(withIdentifiers:animated:)`,
@@ -2074,6 +2218,270 @@ Objective-C: `+[NSNodeGraphNodeRegistration registrationWithNodeClass:configurat
 the model and apply it after every change you make yourself. Delete the node and port views, the connection layers,
 the mouse overrides, the hit testing, the rubber band and the zoom code; move undo registration into the delegate's
 gesture-edit callbacks, and point the Delete menu item at the first responder.
+
+### Orthogonal and dashed connections — `.orthogonal`, `isDashedConnection` (0.31.0+)
+
+`connectionStyle = .orthogonal` draws connections as horizontal and vertical segments joined by rounded corners, the
+way circuit diagrams are drawn. A connection running right turns halfway across; one running back to the left leaves
+its output to the right, passes through the gap between the two nodes — or below both when they overlap vertically —
+and enters its input from the left, so it never crosses either node. Connections are hit and selected in the shape they
+are drawn in, and the connection the user is drawing takes the same style.
+
+Return `true` from `nodeGraphView(_:isDashedConnection:)` to draw a connection dashed, in any style: a feedback loop, a
+connection that carries no value yet. The graph asks right after `nodeGraphView(_:colorFor:)`, when a snapshot is
+applied and when the user's editing changes the connections, so apply the snapshot again to change the answer.
+
+```swift
+graphView.connectionStyle = .orthogonal
+
+func nodeGraphView(_ graphView: NSNodeGraphView, isDashedConnection connection: NSNodeGraphConnection) -> Bool {
+    graph.isFeedback(connection)
+}
+```
+
+**Replaces**: a routing pass that places elbow points for each wire; a second shape layer per wire to dash it.
+
+Objective-C: `NSNodeGraphConnectionStyleOrthogonal`, `-nodeGraphView:isDashedConnection:`.
+
+### Running, failed and disabled nodes — `setState(_:forNodesWithIdentifiers:)` (0.31.0+)
+
+A node state shows what a running graph is doing without changing the snapshot. `.active` draws a flowing dashed green
+ring around the node (the dashes stand still under Reduce Motion), `.failed` a red ring and a warning triangle in its title bar,
+`.disabled` — disabled or bypassed — the whole node at half opacity with stripes over its body. The flags combine: a
+node both active and failed has a flowing red ring. The overview draws the rings and the disabled look too.
+
+```swift
+graphView.setState(.active, forNodesWithIdentifiers: executingNodes)
+graphView.setState([], forNodesWithIdentifiers: finishedNodes)
+graphView.setState(graphView.stateOfNode(withIdentifier: mix).union(.failed), forNodesWithIdentifiers: [mix])
+```
+
+`setState(_:forNodesWithIdentifiers:)` replaces every flag the nodes had. It configures and measures nothing again,
+so call it as often as the graph runs — many times a second. A node keeps its state across applied snapshots while it
+is in them; a node a snapshot removes loses it. Each node view reports its state as `state`, key-value observable, to
+change the content view along with it — disable a disabled node's controls, show progress while it runs. VoiceOver
+reads the state as the node's value.
+
+**Replaces**: reconfiguring nodes or applying a snapshot to change a border colour while the graph runs; a timer that
+redraws nodes to animate a marching-ants border.
+
+Objective-C: `-setState:forNodesWithIdentifiers:`, `-stateOfNodeWithIdentifier:`, `NSNodeGraphNodeStateActive`,
+`NSNodeGraphNodeStateFailed`, `NSNodeGraphNodeStateDisabled`, `-[NSNodeGraphNodeView state]`.
+
+### Port hover and value inspectors — `hoveredPort`, `viewControllerForInspecting` (0.31.0+)
+
+While the pointer rests on a port, `hoveredPort` (key-value observable) names it and the graph draws the port's
+connections above the nodes, opaque and in their own colours, with a ring at each end — so a connection running under
+other nodes can be followed to where it goes. Hovering changes neither the selection nor the snapshot, and no port is
+hovered while a drag the drop delegate takes part in is over the graph.
+
+Give a port a value inspector by returning a view controller from `nodeGraphView(_:viewControllerForInspecting:)`.
+Resting the pointer on the port for half a second shows its view in a popover beside the port's dot, under a header
+naming the port; the popover closes once the pointer has left both the port and the popover, and on a click
+elsewhere, Escape, a scroll or a zoom. The header's pin button, Keep Open, moves the same controller into a floating
+panel titled "node — port" that stays open until the user closes it, a snapshot removes the port, or the graph leaves
+its window. Your controller shows the value and keeps it up
+to date; the graph never reads it, and holds the controller only while the popover or panel shows.
+
+```swift
+func nodeGraphView(_ graphView: NSNodeGraphView, viewControllerForInspecting port: NSNodeGraphPort) -> NSViewController? {
+    guard port.direction == .output, graph.hasValue(at: port) else { return nil }
+    return PortValueViewController(model: graph, port: port)   // shows and refreshes the value itself
+}
+```
+
+`showInspector(for:)` opens the same popover without the pointer — from a node's context menu, say — and it stays
+until the user clicks elsewhere or presses Escape. A port with an inspector offers a Show Value accessibility action
+that does the same.
+
+**Replaces**: a tracking area per port dot; an `NSPopover` anchored to a port by hand with a hover timer;
+`popoverShouldDetach(_:)` and `detachableWindow(for:)` for an inspector that can be kept open.
+
+Objective-C: `hoveredPort`, `-showInspectorForPort:`, `-nodeGraphView:viewControllerForInspectingPort:`.
+
+### Drops onto the canvas — `dropDelegate` (0.31.0+)
+
+Set a `dropDelegate` and files, images, text, or rows dragged from a node library land on the graph, the same way a
+table or collection view takes drops (see Collection view drag and drop above). Setting it registers the common
+dragged types (strings, URLs, file URLs, TIFF, PNG, file promises); register any other on `canvasView` with
+`registerForDraggedTypes(_:)`. While the drag moves, the delegate gets the pointer in graph coordinates and the topmost
+node under it, and proposes an operation and an intent: `.atLocation` drops at the pointer — a new node there —,
+`.intoNode` drops into the node under the pointer, which the graph rings in the accent colour, and `.unspecified`
+shows nothing. On the drop, the coordinator carries the items, the `location` and, for `.intoNode`, the
+`destinationNodeIdentifier`; change your model and apply a snapshot — the graph changes nothing itself.
+
+```swift
+graphView.dropDelegate = self
+graphView.canvasView.registerForDraggedTypes([.color]) // colors are not among the default types
+
+func nodeGraphView(_ graphView: NSNodeGraphView, dropSessionDidUpdate session: any NSDropSession,
+                   at point: NSPoint, nodeIdentifier: NSNodeGraphView.NodeIdentifier?) -> NSNodeGraphViewDropProposal {
+    if session.canLoadObjects(ofClass: NSColor.self), let nodeIdentifier, graph.acceptsColor(nodeIdentifier) {
+        return NSNodeGraphViewDropProposal(operation: .copy, intent: .intoNode)
+    }
+    return NSNodeGraphViewDropProposal(operation: .copy, intent: .atLocation)
+}
+
+func nodeGraphView(_ graphView: NSNodeGraphView, performDropWith coordinator: any NSNodeGraphViewDropCoordinator) {
+    guard let item = coordinator.items.first else { return }
+    if let destination = coordinator.destinationNodeIdentifier {
+        _ = coordinator.session.loadObjects(ofClass: NSColor.self) { colors in
+            if let color = colors.first as? NSColor { self.setColor(color, of: destination) }
+        }
+        coordinator.drop(item, intoNode: destination)
+    } else {
+        let addedNode = addNode(for: item, at: coordinator.location)   // changes the model and applies a snapshot
+        coordinator.drop(item, intoNode: addedNode)
+    }
+}
+```
+
+Without `dropSessionDidUpdate`, a drag from the graph itself is refused and any other is copied `.atLocation`.
+`canHandle`, `dropSessionDidEnter`, `dropSessionDidExit` and `dropSessionDidEnd` are optional, as on a collection
+view. Dragging near an edge of the visible area scrolls the canvas, and `hasActiveDrop` says whether a drag the
+delegate takes part in is over the graph.
+
+**Replaces**: `registerForDraggedTypes(_:)` on a node editor's document view with `draggingEntered(_:)` /
+`performDragOperation(_:)` overrides; converting the drop point into the graph's coordinates and finding the node
+under it by hand.
+
+Objective-C: `dropDelegate`, `hasActiveDrop`, `-nodeGraphView:dropSessionDidUpdate:atPoint:nodeIdentifier:`,
+`-nodeGraphView:performDropWithCoordinator:`, `-[NSNodeGraphViewDropProposal initWithDropOperation:intent:]`,
+`-dropItem:intoNodeWithIdentifier:`, `-dropItem:toTarget:`.
+
+## Dependency maps — `NSDependencyMapView` (0.31.0+)
+
+A read-only map of nested items that depend on each other: the modules, folders and files of a code base, the
+packages of a product, the parts of a build. Each item is a box inside the box of the item that holds it, the boxes of
+one container share it by weight, and an arrow leads from each box to those beside it that it depends on. The items of a
+container are in the order of their dependencies, so most arrows run down or to the right; dependencies in a cycle are
+red. The map fills the view, showing as many levels as there is room for, and lays itself out again at every size. It
+follows the mouse, selects one item by click or arrow key, slides from one state to the next and gives VoiceOver every
+box.
+
+You describe the items with a snapshot keyed by identifier, and a content provider gives the title, image and
+colours of the boxes that are shown. A dependency may join any two items; the map draws it between the two boxes
+that hold them in the innermost container they share. For a graph the user edits, use `NSNodeGraphView`; for the
+references around one object, `NSObjectGridGraph`; for basic blocks, `NSControlFlowGraphView`.
+
+**Replaces**: a treemap view that divides its bounds by hand and fills rectangles in `draw(_:)`; an architecture or
+dependency diagram made of a SwiftUI `Canvas` or `GeometryReader` boxes with `Path` arrows; Graphviz clusters or a
+JavaScript treemap or graph library in a web view.
+
+```bash
+rg -n -i -e 'treemap' -e 'squarif' -e 'dependency(Graph|Diagram|Map)View' -e 'architectureView' -e 'subgraph cluster' \
+      -e 'd3\.(treemap|hierarchy)'
+```
+
+```swift
+import AppKit
+import AppKitPlus
+
+final class ArchitectureViewController: NSViewController, NSDependencyMapViewDelegate {
+    private let mapView = NSDependencyMapView()
+    private var project: Project   // your model: modules, files, what imports what
+    // What the map shows, to look things up in; mapView.snapshot() copies all of it each time.
+    private var snapshot: NSDependencyMapSnapshot
+
+    init(project: Project) {
+        self.project = project
+        snapshot = project.makeSnapshot()
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        mapView.delegate = self
+        mapView.setAccessibilityLabel("Architecture")
+        // Asked once for each box when it is first shown.
+        mapView.contentProvider = { [weak self] _, item in
+            guard let entry = self?.project.entry(item) else { return .init(title: item.rawValue) }
+            return .init(title: entry.name,
+                         image: NSImage(systemSymbolName: entry.isFolder ? "folder.fill" : "swift", accessibilityDescription: nil),
+                         imageTintColor: entry.isFolder ? .systemBlue : nil,
+                         titleFontDesign: entry.isFolder ? .default : .monospaced)
+        }
+        view = mapView
+        mapView.apply(snapshot, animatingDifferences: false)
+    }
+
+    func projectDidChange(to project: Project) {
+        self.project = project
+        snapshot = project.makeSnapshot()   // first: the delegate may be called while it is applied
+        mapView.apply(snapshot)   // boxes that are in both slide, the others fade
+    }
+
+    // A double-click or Return: fill the map with what is inside the item.
+    func dependencyMapView(_ dependencyMapView: NSDependencyMapView,
+                           performPrimaryActionForItemWithIdentifier identifier: NSDependencyMapView.ItemIdentifier) {
+        guard !snapshot.children(of: identifier).isEmpty else { return }
+        dependencyMapView.setDisplayedItemIdentifier(identifier, animated: true)
+    }
+
+    func dependencyMapViewSelectionDidChange(_ dependencyMapView: NSDependencyMapView) {
+        showDetails(of: dependencyMapView.selectedItemIdentifier)
+    }
+
+    // The path to the box under the mouse, nil once it is over none.
+    func dependencyMapView(_ dependencyMapView: NSDependencyMapView,
+                           mouseDidMoveOverItemWithIdentifier identifier: NSDependencyMapView.ItemIdentifier?) {
+        showPath(identifier.map { snapshot.ancestors(of: $0) + [$0] } ?? [])
+    }
+
+    // While the user types, what does not match fades and every box stays where it is; on Return what is left fills the map.
+    func search(for text: String, isTyping: Bool) {
+        let matches = project.items(matching: text)   // Set<NSDependencyMapView.ItemIdentifier>
+        mapView.highlightedItemIdentifiers = text.isEmpty ? [] : matches
+        mapView.setVisibleItemIdentifiers(text.isEmpty ? nil : matches, reservingSpaceForHiddenItems: isTyping, animated: true)
+    }
+}
+
+extension Project {
+    // NSDependencyMapView.ItemIdentifier wraps a string: ItemIdentifier(file.path).
+    func makeSnapshot() -> NSDependencyMapSnapshot {
+        var snapshot = NSDependencyMapSnapshot()
+        for module in modules {
+            snapshot.append([module.identifier])
+            for file in module.files {
+                snapshot.append(file.identifier, weight: Double(file.numberOfLines), to: module.identifier)
+            }
+        }
+        for reference in references {   // once every item is in
+            snapshot.addDependency(from: reference.source, to: reference.destination)
+        }
+        return snapshot
+    }
+}
+```
+
+An item without a weight weighs what its children do together, or 1 when it has none; a container may be given a weight
+of its own. `NSDependencyMapSnapshot` is a `Sendable` value, so build a large one off the main thread and apply it on
+it. When an item's title, image or colours change, mark it with `reconfigure(_:)` on the snapshot you apply next.
+`fillColor` in the content replaces the grey of one box.
+
+`displayedItemIdentifier` is the item whose children fill the map, `nil` for the top level; set it to lead back out, from a
+path control for instance. It is key-value observable, as are `selectedItemIdentifier`, `hoveredItemIdentifier` and
+`contentFits`. `contentFits` turns `false` when not even the outermost boxes fit: show an `NSContentUnavailableView` over the
+map then. Give the view a `menu` for a context menu, and let its actions apply to `clickedItemIdentifier`; asking for it
+leaves the selection alone.
+
+Also: `omitsRedundantDependencies` (`true`: no arrow from A to C when one leads from A to B and one from B to C),
+`rectOfItem(_:)` to anchor a popover, `itemIdentifier(at:)`, `showsChildren(of:)`, `backgroundColor`, and
+`directionalLayoutMargins` for the space around the map.
+
+Objective-C: `NSDependencyMapSnapshot` with `-appendItemsWithIdentifiers:toItemWithIdentifier:`,
+`-setWeight:ofItemWithIdentifier:`, `-addDependencyFromItemWithIdentifier:toItemWithIdentifier:`,
+`-ancestorIdentifiersOfItemWithIdentifier:`, `-reconfigureItemsWithIdentifiers:`;
+`-[NSDependencyMapItemContent initWithTitle:image:]`, returned from the `contentProvider` block;
+`-applySnapshot:animatingDifferences:completion:`, `-setDisplayedItemIdentifier:animated:`,
+`-setVisibleItemIdentifiers:reservingSpaceForHiddenItems:animated:`, `-rectOfItemWithIdentifier:`,
+`-itemIdentifierAtPoint:`; the delegate's `-dependencyMapView:performPrimaryActionForItemWithIdentifier:` and
+`-dependencyMapView:mouseDidMoveOverItemWithIdentifier:`.
+
+**Adopting**: keep the model and the analysis that finds the dependencies, give each item a stable string identifier, and
+build a snapshot from them. Delete the code that divides rectangles, orders the items, draws and routes the arrows and
+hit-tests the boxes. Keep your search field and path control: hand the matches to the map, and set
+`displayedItemIdentifier` from the path.
 
 ## Closure actions — `NSAction`
 

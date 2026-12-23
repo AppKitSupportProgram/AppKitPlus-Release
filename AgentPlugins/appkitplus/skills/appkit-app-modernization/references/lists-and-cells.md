@@ -770,6 +770,60 @@ Objective-C: `+cellConfiguration` (and the other `+…Configuration` styles), `c
 - In an `NSCollectionView`, set `collectionView.traitOverrides.tableViewStyle = .sourceList` (or
   another style) for list and sidebar looks; tables and outlines provide their style themselves.
 
+## Search matches in long rows — `NSLabel.focusedRange` (0.31.0+)
+
+A line too long for its row is cut around the part you name, so a match in the middle of the line stays in view.
+`NSLineBreakMode` cuts the start, the middle or the end, whatever is there.
+
+**Replaces**: a found line cut down around its match by a number of characters, or by measuring in a loop, and cut again
+when the column resizes; `.byTruncatingHead` or `.byTruncatingMiddle` chosen in the hope of showing the match.
+
+```bash
+rg -n -e 'byTruncating(Head|Middle)' -e '"(…|\.\.\.)" *\+|\+ *"(…|\.\.\.)"' -e 'matchRange|highlightRange'
+```
+
+With an `NSLabel` in the row, set the text, then the range:
+
+```swift
+let highlightedLine = NSMutableAttributedString(string: result.line, attributes: [
+    .font: NSFont.systemFont(ofSize: 13),
+    .foregroundColor: NSColor.labelColor,
+])
+highlightedLine.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 13), range: result.matchRange)
+cell.lineLabel.attributedText = highlightedLine
+cell.lineLabel.focusedRange = result.matchRange   // an NSRange, in UTF-16 code units
+```
+
+The label cuts the text again whenever its width, its font or `numberOfLines` changes. Setting `text` or
+`attributedText` resets the range, so a reused row starts without one. Each end that is cut shows "…", a line break
+shows as "↵", and attributes stay on the text they were on. With `numberOfLines = 2` the match goes into the first line,
+or the second where it is close to the end of the text.
+`text`, the intrinsic size, the expansion tooltip and what VoiceOver reads stay those of the whole line.
+
+With an `NSTextField`, give the field a text cut to its width, and cut the whole line again when the width changes:
+
+```swift
+final class SearchResultCellView: NSTableCellView {
+    var line = NSAttributedString() { didSet { shownWidth = nil; needsLayout = true } }
+    var matchRange = NSRange(location: NSNotFound, length: 0) { didSet { shownWidth = nil; needsLayout = true } }
+    private var shownWidth: CGFloat?
+
+    override func layout() {
+        super.layout()
+        guard let textField, textField.bounds.width != shownWidth else { return }
+        shownWidth = textField.bounds.width
+        // A text field insets its text by 2 points on each side.
+        textField.attributedStringValue = line.truncated(
+            toWidth: textField.bounds.width - 4, maximumNumberOfLines: 1, focusedOn: matchRange)
+    }
+}
+```
+
+`truncated(toWidth:maximumNumberOfLines:focusedOn:)` returns the receiver when it fits. It also serves text you draw
+yourself, and can be called from any thread.
+
+Objective-C: `focusedRange`, `-attributedStringByTruncatingToWidth:maximumNumberOfLines:focusedOnRange:`.
+
 ## Backgrounds and state — `NSBackgroundConfiguration`, configuration state
 
 Four hosts take a `contentConfiguration` and a `backgroundConfiguration` and re-resolve them from their

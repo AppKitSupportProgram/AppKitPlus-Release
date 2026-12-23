@@ -496,7 +496,10 @@ collapseButton.action = #selector(NSScreenEdgePanelController.collapse(_:))
 
 Each content is sized by its view controller's `preferredContentSize` (its view's `fittingSize` while
 that is zero); set `preferredContentSize` while the panel shows and the glass springs to the new size. A
-panel taller than the screen is clamped and its content scrolls on its own. The controller places each
+panel taller than the screen is clamped and its content scrolls on its own. The expanded panel stays
+centred as its height changes, both edges moving; for content that changes height step by step —
+questions answered in a row, the pages of a form — set `resizeAnchor = .top` (0.31.0+) and, once
+expanded, its top edge stays put and only the bottom moves. The controller places each
 content's root view by frame and owns its `hidden` and `alphaValue`: constrain the subviews inside it,
 not the root view to anything outside. The first click on the
 strip or on a button in the panel acts at once, so the content's views need no `acceptsFirstMouse`
