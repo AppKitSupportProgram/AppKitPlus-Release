@@ -2349,6 +2349,55 @@ Objective-C: `dropDelegate`, `hasActiveDrop`, `-nodeGraphView:dropSessionDidUpda
 `-nodeGraphView:performDropWithCoordinator:`, `-[NSNodeGraphViewDropProposal initWithDropOperation:intent:]`,
 `-dropItem:intoNodeWithIdentifier:`, `-dropItem:toTarget:`.
 
+## Backtraces — `NSBacktraceView` (0.32.0+)
+
+The calls of one or more threads, the way Xcode's organizer shows a crash: one line per call with an icon for its
+library, the call that failed on a coloured background, and library code folded away behind dashed lines. It shows
+whatever has a stack: a crash report, a sample, a paused process.
+
+**Replaces**: a table, an outline or a monospaced text view that lists the frames of a thread; code that filters out
+system libraries; a button in every row that opens the source.
+
+```bash
+rg -n -i -e 'callStackSymbols' -e 'stackFrame|backtrace' -g '*View*.{swift,m}'
+```
+
+```swift
+let backtraceView = NSBacktraceView(frame: .zero)          // scrolls by itself; no scroll view around it
+backtraceView.delegate = self
+backtraceView.foldsLibraryFrames = true
+
+backtraceView.threads = report.threads.map { thread in
+    NSBacktraceThread(id: "\(report.id)#\(thread.index)", title: "Thread \(thread.index) Crashed", frames: thread.calls.map { call in
+        var frame = NSBacktraceFrame(title: call.functionName, libraryName: call.libraryName)
+        frame.libraryPath = call.libraryPath               // decides the icon
+        frame.sourceDescription = "Loader.swift:41"
+        frame.isUserCode = call.isInApp                    // darker, and never folded away
+        frame.isSymbolicated = call.hasName
+        frame.isBlamed = call.isWhereItFailed
+        frame.isOpenable = call.hasSource                  // an arrow while the mouse is over the row
+        return frame
+    }, isInitiallyExpanded: thread.isCrashed)
+}
+
+func backtraceView(_ backtraceView: NSBacktraceView, openFrameAt indexPath: IndexPath) {
+    open(report.threads[indexPath.section].calls[indexPath.item])
+}
+```
+
+Set `threads` again whenever something changed. Threads that keep their `id` stay open or closed, and the selection
+and what is on screen stay too; with other identifiers throughout, the view starts at the top. When calls may be
+inserted before others — inlined functions found later, a thread that was sampled again — give each frame an
+`identifier` as well; without one, a call is known by its position. The number before a call
+is its position in `frames`, and the index path the delegate gets has that number too, also while calls are folded.
+Return opens the selected call, and Copy puts the selected rows on the pasteboard — the row of a thread stands for all
+of its calls. `backtraceView(_:menuForFrameAt:)` makes the context menu.
+Objective-C: `-[NSBacktraceFrame initWithTitle:libraryName:]`, `-[NSBacktraceThread initWithIdentifier:title:frames:]`,
+`-backtraceView:openFrameAtIndexPath:`.
+
+**Adopting**: delete the table, its cells and the code that filters frames; map your frames to `NSBacktraceFrame` in one
+place, and open the source from the delegate method.
+
 ## Dependency maps — `NSDependencyMapView` (0.31.0+)
 
 A read-only map of nested items that depend on each other: the modules, folders and files of a code base, the

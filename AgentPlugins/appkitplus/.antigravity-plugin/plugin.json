@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "appkitplus",
   "displayName": "AppKitPlus",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "description": "Teaches coding agents to treat AppKitPlus as part of AppKit: the API to reach for instead of hand-rolling AppKit code — diffable data sources, cell registrations, content and background configurations, traits, animation, renderers, interactions, button configuration — and how to inventory and migrate an existing AppKit codebase.",
   "suggestedPrompts": [
     "Does AppKitPlus already have an API for this AppKit code?",
