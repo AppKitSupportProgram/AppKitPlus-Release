@@ -2398,6 +2398,47 @@ Objective-C: `-[NSBacktraceFrame initWithTitle:libraryName:]`, `-[NSBacktraceThr
 **Adopting**: delete the table, its cells and the code that filters frames; map your frames to `NSBacktraceFrame` in one
 place, and open the source from the delegate method.
 
+## Rows of calls — `NSBacktraceFrameContentConfiguration` (0.33.0+)
+
+The line `NSBacktraceView` shows a call in, for a table or an outline of your own: the callers of a function, the
+results of a search, anything that is a list of calls and not a whole backtrace. Only the name is required; an icon, a
+number, a library before the name, a dimmed text after it and an arrow that appears under the pointer are there when you
+give them, and take no room when you do not.
+
+**Replaces**: a cell view of an image view and labels with constraints; `NSListContentConfiguration` with two lines per
+call; an "open" button in every row; a tracking area per row.
+
+```swift
+private lazy var cellRegistration = NSTableView.CellRegistration<NSBacktraceFrameCellView, Caller> { [unowned self] cell, _, row, caller in
+    var configuration = NSBacktraceFrameContentConfiguration(text: caller.name)
+    configuration.icon = icon(forLibraryAt: caller.libraryPath)      // make each once and give out the same object
+    configuration.reservesIconSpace = true                            // rows without an icon stay aligned
+    configuration.number = row
+    configuration.largestNumber = callers.count - 1                   // the same in every row: the width of the column
+    configuration.secondaryText = caller.isInThisLibrary ? nil : caller.libraryName
+    configuration.prominence = caller.isRuntimeCall ? .reduced : .standard
+    configuration.openHandler = { [unowned self] in open(caller) }
+    cell.configuration = configuration
+}
+
+tableView.rowHeight = NSBacktraceFrameContentConfiguration.standardRowHeight
+```
+
+`NSBacktraceFrameCellView` is the cell view for long lists. In a short one any host will do:
+`cell.contentConfiguration = configuration`. Both follow the selection and the pointer by themselves; the double click,
+Return and typing to select a row (`tableView(_:typeSelectStringFor:row:)`) stay with your table.
+
+While results are still coming in, do not reload the table for each batch: `reloadData()` makes every visible cell view
+anew. Give the ones that are there their new content instead:
+
+```swift
+tableView.noteNumberOfRowsChanged()
+tableView.reconfigureRows(at: IndexSet(integersIn: Range(tableView.rows(in: tableView.visibleRect))!))
+```
+
+A name that is cut off shows whole in a tool tip. To give the cell view a `toolTip` of its own, set
+`showsExpansionTextWhenTruncated` to `false`. Objective-C: `-[NSBacktraceFrameContentConfiguration initWithText:]`.
+
 ## Dependency maps — `NSDependencyMapView` (0.31.0+)
 
 A read-only map of nested items that depend on each other: the modules, folders and files of a code base, the

@@ -29,7 +29,7 @@ The version is the `AppKitPlus-Release` pin in `Package.resolved`. New dependenc
 release, which is the release this skill describes:
 
 ```swift
-.package(url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release", from: "0.32.0")
+.package(url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release", from: "0.33.0")
 // target dependency: .product(name: "AppKitPlus", package: "AppKitPlus-Release")
 ```
 
@@ -213,6 +213,7 @@ rg -n -e 'NSOutlineViewDataSource|NSTableViewDataSource|NSBrowserDelegate|NSTree
 | a navigator-style bar under a list — a filter field with menu or action buttons beside it, laid out by hand; an `NSGlassEffectView` wrapped around a search field | `NSFilterControlBar` + `NSFilterControlBarItem` (0.10.0+); `NSFilterControlBarItemGroup` for buttons sharing one capsule (0.14.0+) | interactions-and-controls |
 | a strip of buttons, labels and fields above or below an editor: an `NSStackView` with separator boxes between groups of controls, `setVisibilityPriority(_:for:)` or a width check in `layout()` hiding controls in a narrow window | `NSControlBar` + `NSControlBarItem` with `leadingItemGroups` / `trailingItemGroups` and `widthMode` (0.31.0+) | interactions-and-controls |
 | a table or text view listing the calls of a crash, a sample or a paused thread, with library code hidden by hand and an "open" button per row | `NSBacktraceView` with `NSBacktraceThread` / `NSBacktraceFrame` (0.32.0+) | interactions-and-controls |
+| a table of the callers of a function, search results or other calls that is not a whole backtrace: a cell with an icon, a number, a name and a dimmed library or file and line, built from labels and constraints | `NSBacktraceFrameContentConfiguration`, in an `NSBacktraceFrameCellView` for long lists (0.33.0+) | interactions-and-controls |
 | a find field that builds an `NSRegularExpression` from typed text by hand; "digits" or "any word" offered as options beside the field; a find and replace pair where the user types `$1` | `NSFindPatternSearchField` + `NSFindPatternComponents` (0.13.0+) | interactions-and-controls |
 | an `NSTextFinder` kept by hand; `performTextFinderAction(_:)` / `performFindPanelAction(_:)` overrides forwarding the sender's tag; an `NSTextFinderClient` with `stringAtIndex(_:effectiveRange:endsWithSearchBoundary:)`, `contentView(at:effectiveCharacterRange:)`, `rects(forCharacterRange:)` | `NSFindInteraction` + `NSTextProvidingFindSession` / `NSTextProviding`, or `NSTextSearchingFindSession` / `NSTextSearching` for content that searches itself (0.14.0+) | interactions-and-controls |
 | a row of buttons or a custom view drawn as tabs, with hand-written close buttons, hover tracking and drag reordering; an `NSSegmentedControl` or an `NSTabView` tab strip standing in for closable tabs; UIFoundation's `TabBar` with its data source | `NSTabBar` + `NSTabBarItem` and `NSTabBarDelegate` (0.25.0+) | interactions-and-controls |

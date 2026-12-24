@@ -209,7 +209,8 @@ shows in one column only, so hand each column its own from the handler; backgrou
 The state carries `isHighlighted` (pressed or dragged), `isSelected`, `isDisabled`, `sortDirection`, `sortPriority`
 (`nil` when unsorted, 0 for the primary column), `isSortable`, `isReordering` and the traits, among them
 `activeAppearance` for an inactive window. Call `setNeedsUpdateConfiguration()` when the handler reads state from
-outside the header; a change of the table's `sortDescriptors` redraws every column without it. `updated(for:)`
+outside the header; a change of the table's `sortDescriptors` redraws every column without it, and a new `title` of a
+column redraws its header (0.33.0+); on an older release call it after changing one. `updated(for:)`
 updates the background for the same state, so a background that follows selection elsewhere follows it here too.
 
 The header replaces each column's plain `NSTableHeaderCell` with its own, keeping the title — attributed titles
@@ -1114,6 +1115,9 @@ func showResults(_ results: [SearchResult]) {
 ```
 
 `NSContentUnavailableView(configuration:)` is the view itself, for laying one out by hand.
+
+The content is in the middle of the view's safe area (0.33.0+), so a toolbar or an accessory bar over the
+view needs no margins; on an older release add their height to `directionalLayoutMargins`.
 
 An empty state written in SwiftUI is assigned the same way —
 `contentUnavailableConfiguration = NSHostingConfiguration { EmptyLibraryView() }`, with
