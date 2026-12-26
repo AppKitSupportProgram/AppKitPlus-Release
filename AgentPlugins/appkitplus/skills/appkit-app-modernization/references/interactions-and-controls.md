@@ -1,6 +1,6 @@
 # Interactions and Controls
 
-Drag and drop, pasteboard values, scroll paging and snapping, marks in the scroller, infinite canvases, node graphs, dependency maps, deferred menu items, control bars, tab bars, closure actions, two-way value bindings,
+Drag and drop, pasteboard values, scroll paging and snapping, marks in the scroller, infinite canvases, zoom controls, node graphs, dependency maps, deferred menu items, control bars, tab bars, closure actions, two-way value bindings,
 button configurations, and a few smaller replacements.
 
 ## Drag and drop — `NSDragInteraction`, `NSDropInteraction`, `NSSpringLoadedInteraction`
@@ -705,8 +705,9 @@ view's `documentVisibleRect`) and call `documentView.scroll(_:)` — the clip vi
 the canvas recentres, the document's coordinates do not.
 
 Also: `scrollsInfinitely` and `centersDocumentView` on the clip view (both default to `true`); `enabledInputs`
-(`.spaceDrag`, `.middleButtonDrag`, `.zoomKey`, `.commandScrollZoom`, all on by default), `activeInput` (key-value
-observable), `canZoomIn` / `canZoomOut` and `zoomOut(_:)` / `zoomToActualSize(_:)` on the interaction, which validates
+(`.spaceDrag`, `.middleButtonDrag`, `.zoomKey`, `.commandScrollZoom`, all on by default, and `.primaryButtonDrag`, off by
+default, which pans with a plain drag (0.34.0+)), `activeInput` (key-value observable), `canZoomIn` / `canZoomOut` and
+`zoomOut(_:)` / `zoomToActualSize(_:)` / `zoomToFit(_:)` (0.34.0+) on the interaction, which validates
 menu items targeting it. Objective-C: `+[NSCanvasClipView minimumDocumentSizeForInfiniteScrollingWithMinimumMagnification:]`,
 `NSCanvasNavigationInputSpaceDrag` and the other `NSCanvasNavigationInput…` values, `zoomIn:`, `zoomOut:`,
 `zoomToActualSize:`.
@@ -714,6 +715,50 @@ menu items targeting it. Objective-C: `+[NSCanvasClipView minimumDocumentSizeFor
 **Adopting**: set the canvas clip view before the document view and size the document with the class method; delete
 the edge-shifting and centring code, the key and mouse overrides or monitors with their cursor pushes, and the
 Command-scroll override. Turn an input off with `enabledInputs` instead of keeping an override that fights it.
+
+## Zoom controls over a scroll view — `NSCanvasControlsInteraction` (0.34.0+)
+
+A floating capsule over the bottom of a scroll view: zoom out, the magnification as a percentage, which goes back to 100 %
+when clicked, zoom in and zoom to fit. With it come the gestures of `NSCanvasNavigationInteraction` and panning by dragging
+the canvas with the primary button; clicks still reach the content, and controls, editable text and views that handle
+drags themselves keep theirs. Glass on macOS 26 and later, a translucent material before.
+
+**Replaces**: a hand-built bar of zoom buttons placed in `viewDidLayout`, or beside the scroll view so that scrolling over
+it does nothing; key-value observing of `magnification` and `minMagnification` to refresh it; `additionalSafeAreaInsets`
+set by hand to keep the content clear of it; a `hitTest(_:)` override that lets clicks beside the capsule through; a
+`mouseDown` / `mouseDragged` pair or pan gesture recognizer that drags the canvas.
+
+```bash
+rg -n -e 'Zoom(Controls|Bar|HUD)' -e '\\\.(min)?[mM]agnification' -e 'plus\.magnifyingglass|minus\.magnifyingglass' \
+      -e 'additionalSafeAreaInsets\.bottom' -e 'NSPanGestureRecognizer'
+```
+
+```swift
+scrollView.allowsMagnification = true
+scrollView.minMagnification = 0.25
+scrollView.maxMagnification = 4
+
+let controls = NSCanvasControlsInteraction()
+scrollView.addInteraction(controls)
+
+controls.areControlsHidden = document.isEmpty          // the room for them stays
+zoomToFitMenuItem.target = controls.navigationInteraction
+zoomToFitMenuItem.action = #selector(NSCanvasNavigationInteraction.zoomToFit(_:))
+```
+
+An `NSCanvasNavigationInteraction` already on the scroll view — `NSControlFlowGraphView.scrollableControlFlowGraphView()`
+adds one, and an `NSNodeGraphView`'s is `navigationInteraction`, whose `view` is the graph's scroll view — is used rather
+than a second one. Zoom to fit sends a document view's own `zoomToFit(_:)` when it has one, and otherwise shows the whole
+document view, at its actual size at most.
+
+Also: `pansWithPrimaryButton` and `adjustsSafeArea` (both default to `true`). For a document view that overrides
+`mouseDragged(with:)` but wants some drags to pan, set `controls.navigationInteraction?.delegate` and implement
+`canvasNavigationInteraction(_:shouldBeginPrimaryButtonDragWith:in:)`. Objective-C: `controlsHidden`,
+`NSCanvasNavigationInputPrimaryButtonDrag`, `canvasNavigationInteraction:shouldBeginPrimaryButtonDragWithEvent:inView:`.
+
+**Adopting**: add the interaction to the scroll view and delete the bar, its layout, its observations and the insets made
+for it. Add to the scroll view's `additionalSafeAreaInsets` rather than assigning it while the controls are there: the
+bottom inset holds their 60 points.
 
 ## Control flow graphs — `NSControlFlowGraphView` (0.30.0+)
 
