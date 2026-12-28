@@ -898,6 +898,26 @@ at its far end and scrolls to it. `zoomToFit(_:)` shows the whole graph, never a
 fits — at 1 for a graph that fits at its actual size; turn it off and set `minMagnification` for a fixed minimum, and
 lower the minimum that way before setting a `maxMagnification` below 1.
 
+A look of your own (0.35.0+): one value holds every colour and measure the view draws with.
+
+```swift
+var configuration = NSControlFlowGraphView.Configuration()   // the look the view starts with
+configuration.backgroundColor = .underPageBackgroundColor    // the scroll view's goes along
+configuration.blockFillColor = .textBackgroundColor
+configuration.blockBorderColor = .separatorColor
+configuration.blockCornerRadius = 9
+configuration.additionalBlockPadding = CGSize(width: 8, height: 6)
+configuration.selectedBlockBorderColor = .controlAccentColor
+configuration.trueBranchEdgeColor = .systemMint
+configuration.edgeLineWidth = 1.5
+configuration.edgeCornerRadius = 40                          // edges bend in arcs instead of corners
+graphView.configuration = configuration
+```
+
+Dynamic colours follow the appearance. A block's own colour, from `controlFlowGraphView(_:colorOfBlockAt:)`, takes the place
+of `blockFillColor`; `selectedBlockFillColor`, `nil` by default, takes the place of either while a block is selected.
+Changing the padding or `textColor` lays the graph out again, as changing `font` does; anything else only redraws.
+
 Also: `font` (defaults to the user's fixed-pitch font at 11 points; changing it lays the graph out again without asking
 the data source, in the background when the graph came from `reloadDataInBackground()`), `allowsMultipleSelection`,
 `selectedBlockIndexes` / `selectedBlock`, `selectBlockIndexes(_:byExtendingSelection:)`, `selectAll(_:)` / `deselectAll(_:)`,
@@ -910,7 +930,8 @@ Objective-C: `+[NSControlFlowGraphView scrollableControlFlowGraphView]`, `NSCont
 `controlFlowGraphView:isBackEdgeToSuccessor:ofBlockAtIndex:`, `controlFlowGraphView:labelOfEdgeToSuccessor:ofBlockAtIndex:`,
 `controlFlowGraphView:clickedOnLink:atIndex:inBlockAtIndex:`; and (0.31.0+) `highlightingAttributeName`,
 `highlightedAttributeValue`, `maximumBlockWidth`, `fitsGraphAtMinimumMagnification`, `zoomToFit:`, `edgeAtPoint:`
-returning an `NSControlFlowGraphEdge`, `controlFlowGraphView:mouseDidMoveOverEdge:`.
+returning an `NSControlFlowGraphEdge`, `controlFlowGraphView:mouseDidMoveOverEdge:`; and (0.35.0+) `configuration`, an
+`NSControlFlowGraphConfiguration`: the view gives and takes copies, so change one and set it again.
 
 **Adopting**: give the view your function's blocks through the data source and call `reloadData()` whenever they change —
 `reloadDataInBackground()` once a function runs to a thousand blocks or more, since `reloadData()` lays out on the main
