@@ -1636,6 +1636,25 @@ drops, call `registerForDraggedTypes(_:)` on the bar and implement `tabBar(_:val
 Objective-C: `-[NSTabBarDelegate tabBar:didSelectItem:]`, `-tabBar:shouldCloseItem:`,
 `-tabBarDidRequestNewTab:`, `-insertItem:atIndex:animated:`.
 
+**In a window with colours of its own** — a terminal or an editor with themes — give the bar a
+configuration (0.36.0+). It then draws a flat capsule instead of glass, with your backgrounds and
+colours, the same on every system; without one it keeps the look of the system.
+
+```swift
+var configuration = NSTabBar.Configuration()               // the system's semantic colours
+configuration.trackBackground.backgroundColor = theme.track
+configuration.selectedTabBackground.backgroundColor = theme.selection
+configuration.hoveredTabBackground.backgroundColor = theme.hover
+configuration.titleColor = theme.secondaryText
+configuration.selectedTitleColor = theme.text
+configuration.separatorColor = theme.separator
+configuration.buttonColor = theme.secondaryText            // "+" and the close buttons
+tabBar.configuration = configuration                       // again with every other theme; nothing moves
+```
+
+The three backgrounds are `NSBackgroundConfiguration` values, so they can have a stroke, a shadow, other
+corners or a `customView` too. Objective-C: `NSTabBarConfiguration`, `-[NSTabBar setConfiguration:]`.
+
 **Adopting**: delete the hand-drawn tab views, their hover and close-button tracking, the drag
 reordering and the width arithmetic; keep one `NSTabBarItem` per open document, with the document as
 its `representedObject`, and move the code that ran on selection and closing into the delegate. Coming
