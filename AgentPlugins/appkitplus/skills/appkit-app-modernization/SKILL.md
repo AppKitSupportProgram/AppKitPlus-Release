@@ -29,7 +29,7 @@ The version is the `AppKitPlus-Release` pin in `Package.resolved`. New dependenc
 release, which is the release this skill describes:
 
 ```swift
-.package(url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release", from: "0.36.0")
+.package(url: "https://github.com/AppKitSupportProgram/AppKitPlus-Release", from: "0.37.0")
 // target dependency: .product(name: "AppKitPlus", package: "AppKitPlus-Release")
 ```
 
@@ -190,7 +190,7 @@ rg -n -e 'NSOutlineViewDataSource|NSTableViewDataSource|NSBrowserDelegate|NSTree
 | a borderless `NSWindow` or `NSPanel` built by hand to flash "Copied" or "Build Succeeded" and fade it out on a timer; an `NSVisualEffectView` HUD square or a toast view laid over the content; UIFoundation's `SystemHUD` | `NSBezelAlertPanel` (0.26.0+) | navigation-and-windows |
 | a borderless, nonactivating `NSPanel` docked to a screen edge by hand — `ignoresMouseEvents` toggled from a mouse-moved monitor, a global monitor that closes it on outside clicks, `orderOut` + `orderFrontRegardless` to give the keyboard back, a strip that grows into a sidebar; an `NSStatusItem` menu nested so deep it should be a panel that stays open | `NSScreenEdgePanelController` (0.28.0+) | navigation-and-windows |
 | `po [[NSApp keyWindow] firstResponder]` and `nextResponder` walks in lldb; logging the responder chain or `nextKeyView` by hand; AppKit's hidden Debug menu (`_NS_4445425547`) | `NSResponderDebugPanel.shared.orderFront(nil)` (0.24.0+) | navigation-and-windows |
-| a welcome window shown from `applicationDidFinishLaunching`; `applicationShouldOpenUntitledFile` tricks | `NSDocumentController.launchOptions` + `NSDocumentViewController` / `NSDocumentWindowController` | navigation-and-windows |
+| a welcome window shown from `applicationDidFinishLaunching`; `applicationShouldOpenUntitledFile` tricks | `NSDocumentController.launchOptions`, or `NSDocumentLaunchWindowController` where the app decides when it shows (0.37.0+), + `NSDocumentViewController` / `NSDocumentWindowController` | navigation-and-windows |
 | `addButton(withTitle:)` followed by a `switch` over `.alertFirstButtonReturn`, `.alertSecondButtonReturn`, …; an alert button's `keyEquivalent` set by hand so Escape cancels or Return skips a destructive button; `runModal()` called from a `Task` or other async code | `NSAlertAction` (`.default` / `.cancel` / `.destructive`) with `addAction(_:)` and `preferredAction`, and `await alert.present(for:)` (0.25.0+) | navigation-and-windows |
 | an `NSOpenPanel` / `NSSavePanel` set up property by property — `canChooseDirectories`, `allowedContentTypes`, `nameFieldStringValue`, `prompt` — and the same setup repeated wherever that panel is shown | `NSOpenPanel.Configuration` / `NSSavePanel.Configuration` and their presets (`.folder()`, `.documents(contentTypes:)`, `.document(contentType:)`, `.export(contentTypes:)`, …), then `makePanel()` (0.24.0+) | navigation-and-windows |
 | `registerForDraggedTypes` + `NSDraggingDestination` overrides; `beginDraggingSession` from `mouseDragged` | `NSDropInteraction`, `NSDragInteraction`, `NSSpringLoadedInteraction` | [interactions-and-controls](references/interactions-and-controls.md) |

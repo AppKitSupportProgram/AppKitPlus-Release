@@ -639,14 +639,44 @@ answers `undoManager` with the document's. Objective-C: `+[NSDocumentController 
 <app> launches" checkbox; `.rounded` and `.translucent` are borderless windows whose rows show the
 title only. The checkbox stores its state under
 `NSDocumentController.LaunchOptions.showsWindowAtLaunchDefaultsKey` (0.26.0+) — while it is off,
-the window is not shown at launch but still is when the last document closes — so an app on another
-style can bind its own preference to the same key. Options are read when the window is built: after
+the window is not shown at launch but still is when the last document closes — so an app can bind its
+own preference to the same key. `showsLaunchCheckbox` (0.37.0+) puts the checkbox in the other two
+styles as well, or takes it out of `.classic`. Options are read when the window is built: after
 changing one, assign `NSDocumentController.launchOptions` again (the same object will do).
+In the recent documents, a double-click or Return (0.37.0+) opens the selected one. Tab leads to the
+actions, where the arrow keys move the focus ring and Space or Return performs the action it is on (0.37.0+).
 
 **Adopting**: set the launch options in `applicationWillFinishLaunching`, then delete the welcome
 window controller, the `applicationShouldOpenUntitledFile` override and the `NSDocumentController`
 overrides that existed only for it. Code that created a blank document by calling
 `openUntitledDocumentAndDisplay(_:)` calls `newDocument(nil)` instead.
+
+### The window on its own — `NSDocumentLaunchWindowController` (0.37.0+)
+
+The same window, for an app that decides itself when it shows: one without documents, one that shows
+something else at launch, or one whose windows UIFoundation's `WindowLifecycleController` looks after.
+It never shows or closes by itself, and leaves `NSDocumentController` as it is. Use it instead of
+`NSDocumentController.launchOptions`, not beside it.
+
+```swift
+let launchOptions = NSDocumentController.LaunchOptions()
+launchOptions.showsLaunchCheckbox = true
+launchOptions.primaryAction = …
+
+let welcomeWindowController = NSDocumentLaunchWindowController(launchOptions: launchOptions)
+welcomeWindowController.window?.contentView?.addInteraction(NSDropInteraction(delegate: self))   // files dropped on it
+welcomeWindowController.showWindow(nil)
+
+// What the checkbox stores is yours to read, at launch only; a missing value means true.
+let key = NSDocumentController.LaunchOptions.showsWindowAtLaunchDefaultsKey
+let showsWindowAtLaunch = UserDefaults.standard.object(forKey: key) == nil || UserDefaults.standard.bool(forKey: key)
+```
+
+Keep the controller; a closed window can be shown again, and reads the recent documents anew each time.
+They open through `NSDocumentController.shared`. The options are read once: for others, make another
+controller. The window's `delegate` is yours. With `WindowLifecycleController`, return
+`.welcomeWindow(welcomeWindowController)` as the presentation, and it closes when a document's window
+opens. Objective-C: `-[NSDocumentLaunchWindowController initWithLaunchOptions:]`.
 
 ## Debugging the responder chain — `NSResponderDebugPanel` (0.24.0+)
 
